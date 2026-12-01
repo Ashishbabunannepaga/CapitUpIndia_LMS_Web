@@ -8,6 +8,7 @@ import { LeadSelectionProvider } from "@/components/leads/bulk-actions";
 import { RollForwardBanner } from "@/components/leads/lead-closing";
 import { EmptyLeads, LeadCards, LeadsTable } from "@/components/leads/lead-views";
 import { LeadsKanban } from "@/components/leads/leads-kanban";
+import { StatusReportForm } from "@/components/reports/status-report-form";
 import { Button } from "@/components/ui/button";
 import { isAdmin, requireProfile } from "@/lib/auth";
 import { formatCount } from "@/lib/analytics";
@@ -48,6 +49,7 @@ export default async function LeadsPage({ searchParams }: PageProps<"/leads">) {
       effective.duplicates ||
       effective.stale ||
       effective.tag ||
+      effective.group ||
       effective.outcome ||
       effective.startFrom ||
       effective.startTo,
@@ -74,6 +76,9 @@ export default async function LeadsPage({ searchParams }: PageProps<"/leads">) {
       />
       {toRoll > 0 ? <RollForwardBanner count={toRoll} /> : null}
       <LeadFiltersBar filters={filters} agents={agents} showAgentFilter={admin} canExport={admin} />
+      <div className="mb-4">
+        <StatusReportForm agents={admin ? agents : undefined} business={filters.business} />
+      </div>
 
       <p className="mb-3 text-xs text-muted-foreground">
         {matching === 1 ? "1 lead" : `${formatCount(matching)} leads`}
