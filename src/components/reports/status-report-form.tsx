@@ -21,27 +21,27 @@ export function StatusReportForm({ agents, business }: { agents?: { id: string; 
         <FileSpreadsheet className="size-4 text-primary" />
         Renewals report
       </p>
-      <NativeSelect name="window" aria-label="When" defaultValue="" className="w-auto">
+      <NativeSelect name="window" aria-label="Report dates" defaultValue="" className="w-auto">
         {Object.entries(REPORT_WINDOWS).map(([value, label]) => (
           <option key={value} value={value}>
             {label}
           </option>
         ))}
       </NativeSelect>
-      <NativeSelect name="status" aria-label="Status" defaultValue="" className="w-auto">
+      <NativeSelect name="status" aria-label="Report status" defaultValue="" className="w-auto">
         {Object.entries(REPORT_STATUSES).map(([value, label]) => (
           <option key={value} value={value}>
             {label}
           </option>
         ))}
       </NativeSelect>
-      <NativeSelect name="business" aria-label="Corporate or retail" defaultValue={business ?? ""} className="w-auto">
+      <NativeSelect name="business" aria-label="Report business type" defaultValue={business ?? ""} className="w-auto">
         <option value="">Corporate and retail</option>
         <option value="Corporate">Corporate</option>
         <option value="Retail">Retail</option>
       </NativeSelect>
       {agents ? (
-        <NativeSelect name="agent" aria-label="Agent" defaultValue="" className="w-auto">
+        <NativeSelect name="agent" aria-label="Report agent" defaultValue="" className="w-auto">
           <option value="">All agents</option>
           <option value="unassigned">Unassigned</option>
           {agents.map((a) => (
