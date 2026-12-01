@@ -50,6 +50,22 @@ function parseForm(formData: FormData) {
   });
 }
 
+/** Repeat days, day of the month and the scheduled reminder from the task form. */
+function scheduleFields(formData: FormData) {
+  const has = formData.has("repeat");
+  const remindDate = String(formData.get("remind_date") ?? "").trim();
+  const remindTime = String(formData.get("remind_time") ?? "").trim();
+  const monthDay = String(formData.get("repeat_month_day") ?? "").trim();
+  const remindOk = /^\d{4}-\d{2}-\d{2}$/.test(remindDate);
+  return {
+    repeat: has ? String(formData.get("repeat")) : undefined,
+    repeat_days: has ? String(formData.get("repeat_days") ?? "") : undefined,
+    repeat_month_day: has ? (monthDay ? Number(monthDay) : null) : undefined,
+    remind_at: formData.has("remind_date") ? (remindOk ? dueDateToIso(remindDate, /^\d{2}:\d{2}$/.test(remindTime) ? remindTime : "10:00") : null) : undefined,
+    remind_message: formData.has("remind_message") ? String(formData.get("remind_message") ?? "") : undefined,
+  };
+}
+
 function done(): void {
   revalidatePath("/tasks", "layout");
   revalidatePath("/my-day");
@@ -72,7 +88,7 @@ export async function createWorkTaskAction(formData: FormData): Promise<TaskActi
       tags: f.tags,
       autoTag: formData.get("auto_tag") !== "off",
       approval: formData.get("approval") === "on",
-      repeat: String(formData.get("repeat") ?? "none"),
+      ...scheduleFields(formData),
     });
     done();
     return { ok: true, id: task.id };
@@ -96,7 +112,7 @@ export async function updateWorkTaskAction(id: number, formData: FormData): Prom
       assignee_id: f.assignee || undefined,
       lead_id: f.lead_id,
       tags: f.tags,
-      repeat: formData.has("repeat") ? String(formData.get("repeat")) : undefined,
+      ...scheduleFields(formData),
     });
     done();
     return { ok: true };

@@ -207,26 +207,119 @@ export function isTaskRepeat(value: unknown): value is TaskRepeat {
   return typeof value === "string" && (TASK_REPEATS as readonly string[]).includes(value);
 }
 
-/** One step on from a YYYY-MM-DD date; a month on from 31 Jan is 28/29 Feb. */
-function stepDate(date: string, repeat: Exclude<TaskRepeat, "none">): string {
-  if (repeat === "daily") return addDays(date, 1);
-  if (repeat === "weekly") return addDays(date, 7);
-  const [y, m, d] = date.split("-").map(Number);
-  const year = m === 12 ? y + 1 : y;
-  const month = m === 12 ? 1 : m + 1;
+/** ISO weekdays, 1 Monday ... 7 Sunday, with the one-letter dots of a phone alarm. */
+export const WEEKDAYS = [1, 2, 3, 4, 5, 6, 7] as const;
+export const WEEKDAY_LETTERS: Record<number, string> = { 1: "M", 2: "T", 3: "W", 4: "T", 5: "F", 6: "S", 7: "S" };
+export const WEEKDAY_NAMES: Record<number, string> = {
+  1: "Monday",
+  2: "Tuesday",
+  3: "Wednesday",
+  4: "Thursday",
+  5: "Friday",
+  6: "Saturday",
+  7: "Sunday",
+};
+export const WORKING_DAYS = [1, 2, 3, 4, 5, 6];
+
+/** How a task repeats: on which weekdays (daily, weekly) or which day of the month (monthly). */
+export type RepeatRule = { repeat: TaskRepeat; days: number[]; monthDay: number | null };
+
+/** ISO weekday (1 Monday ... 7 Sunday) of a YYYY-MM-DD date. */
+export function isoWeekday(date: string): number {
+  const d = new Date(`${date}T00:00:00Z`).getUTCDay();
+  return d === 0 ? 7 : d;
+}
+
+/** "1,3,5" (or a list) as sorted unique weekdays; anything else is dropped. */
+export function parseRepeatDays(input: string | readonly (number | string)[] | null | undefined): number[] {
+  const parts = typeof input === "string" ? input.split(",") : (input ?? []);
+  return [...new Set(parts.map((p) => Number(String(p).trim())).filter((n) => Number.isInteger(n) && n >= 1 && n <= 7))].sort((a, b) => a - b);
+}
+
+/** Stored form of the weekdays: "" for every day. */
+export function repeatDaysText(days: readonly number[]): string {
+  const clean = parseRepeatDays(days);
+  return clean.length === 7 ? "" : clean.join(",");
+}
+
+/** Plain words for a repeat: "Every day", "Mon, Wed, Fri", "Every Tuesday", "Monthly on the 5th". */
+export function describeRepeat(rule: RepeatRule, dueAt: string | null = null): string {
+  if (rule.repeat === "none") return TASK_REPEAT_LABELS.none;
+  const due = dueAt ? businessDateOf(dueAt) : null;
+  if (rule.repeat === "monthly") {
+    const day = rule.monthDay ?? (due ? Number(due.slice(8, 10)) : null);
+    return day ? `Every month on the ${ordinal(day)}` : TASK_REPEAT_LABELS.monthly;
+  }
+  if (rule.repeat === "weekly") {
+    const day = rule.days[0] ?? (due ? isoWeekday(due) : null);
+    return day ? `Every ${WEEKDAY_NAMES[day]}` : TASK_REPEAT_LABELS.weekly;
+  }
+  const days = parseRepeatDays(rule.days);
+  if (days.length === 0 || days.length === 7) return "Every day";
+  if (days.join(",") === WORKING_DAYS.join(",")) return "Every working day (Mon to Sat)";
+  if (days.join(",") === "1,2,3,4,5") return "Every weekday (Mon to Fri)";
+  return `Every ${days.map((d) => WEEKDAY_NAMES[d].slice(0, 3)).join(", ")}`;
+}
+
+function ordinal(n: number): string {
+  const tail = n % 100 >= 11 && n % 100 <= 13 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[n % 10] ?? "th";
+  return `${n}${tail}`;
+}
+
+function monthDate(year: number, month: number, day: number): string {
   const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
-  return `${year}-${String(month).padStart(2, "0")}-${String(Math.min(d, last)).padStart(2, "0")}`;
+  return `${year}-${String(month).padStart(2, "0")}-${String(Math.min(day, last)).padStart(2, "0")}`;
+}
+
+/** Whether a date fits the rule (the right weekday, or the right day of the month). */
+function fits(date: string, rule: RepeatRule, anchorDay: number, anchorWeekday: number): boolean {
+  if (rule.repeat === "monthly") {
+    const [y, m] = date.split("-").map(Number);
+    return date === monthDate(y, m, rule.monthDay ?? anchorDay);
+  }
+  if (rule.repeat === "weekly") return isoWeekday(date) === (rule.days[0] ?? anchorWeekday);
+  return rule.days.length === 0 || rule.days.includes(isoWeekday(date));
 }
 
 /**
- * The next due time of a repeating task: the same time of day (India), one
- * step on, and moved on again until it is in the future, so finishing late
- * never creates a task that is already overdue.
+ * The first due time a new repeating task gets: the first day from today
+ * (India) that fits the rule, at the given time, still in the future.
  */
-export function nextRepeatDue(dueAt: string, repeat: Exclude<TaskRepeat, "none">, now: Date = new Date()): string {
+export function firstRepeatDue(rule: RepeatRule, time: string, now: Date = new Date()): string | null {
+  if (rule.repeat === "none") return null;
+  let date = todayInBusinessTz(now);
+  const anchorDay = Number(date.slice(8, 10));
+  const anchorWeekday = isoWeekday(date);
+  for (let i = 0; i < 400; i += 1, date = addDays(date, 1)) {
+    if (!fits(date, rule, anchorDay, anchorWeekday)) continue;
+    const at = businessDateTimeToIso(date, time);
+    if (Date.parse(at) > now.getTime()) return at;
+  }
+  return null;
+}
+
+/**
+ * The next due time of a repeating task: the same time of day (India), on the
+ * next day that fits the rule (its weekdays, or its day of the month), moved
+ * on until it is in the future, so finishing late never creates a task that
+ * is already overdue. Older tasks without days repeat every day, every 7 days
+ * or on the due date's day of the month.
+ */
+export function nextRepeatDue(
+  dueAt: string,
+  repeat: Exclude<TaskRepeat, "none">,
+  now: Date = new Date(),
+  rule: { days?: readonly number[]; monthDay?: number | null } = {},
+): string {
   const start = businessDateOf(dueAt);
-  let date = stepDate(start, repeat);
+  const full: RepeatRule = { repeat, days: parseRepeatDays(rule.days ?? []), monthDay: rule.monthDay ?? null };
+  const anchorDay = Number(start.slice(8, 10));
+  const anchorWeekday = isoWeekday(start);
   const at = (d: string) => new Date(Date.parse(dueAt) + daysBetween(start, d) * 86_400_000);
-  for (let i = 0; i < 500 && at(date) <= now; i += 1) date = stepDate(date, repeat);
+  let date = start;
+  for (let i = 0; i < 2000; i += 1) {
+    date = addDays(date, 1);
+    if (fits(date, full, anchorDay, anchorWeekday) && at(date) > now) break;
+  }
   return at(date).toISOString();
 }

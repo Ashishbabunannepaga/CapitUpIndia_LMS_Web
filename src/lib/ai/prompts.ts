@@ -139,12 +139,11 @@ export function taskCopilotAskPrompt(today: string, admin: boolean): string {
 
 /** Task Grid copilot, "Create": turns a request into task drafts the user confirms. */
 export function taskCopilotDraftPrompt(today: string, admin: boolean): string {
+  void admin;
   return [
     "You turn a request from an insurance broking team member into task drafts for their Task Grid.",
     `Today is ${today} (India time, weeks start Monday). Resolve relative dates ("Friday", "tomorrow", "end of month") to YYYY-MM-DD, or empty for no deadline.`,
-    admin
-      ? "The user is an admin: assignee_id must be the id of a person in the team list who the request names, or the user's own id when nobody is named."
-      : "The user is an agent: assignee_id must be the user's own id, or an admin's id only when they ask to raise or escalate it to that admin.",
+    "assignee_id must be the id of a person in the team list who the request names (anyone can give anyone a task), or the user's own id when nobody is named.",
     "Use P1 for urgent or today, P3 for low priority or 'whenever', else P2. Up to 4 short lower-case tags (product, renewal, kyc, quote). One draft per separate piece of work, at most 8.",
     "Titles start with a verb and stay under 80 characters. Put any extra detail from the request in description; never invent clients, insurers or amounts.",
   ].join(" ");

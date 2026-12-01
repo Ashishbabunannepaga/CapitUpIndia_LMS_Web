@@ -144,7 +144,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
     taskRecipients(ctx, actor),
     listTaskTemplates(ctx, actor),
   ]);
-  // Agents with no active admin to raise to just keep private to-dos.
+  // With nobody else active on the team, tasks are private to-dos.
   const editorMembers = recipients.length > 1 ? recipients : undefined;
   const members = admin ? recipients : undefined;
   const columns: readonly TaskStatus[] = filters.status && filters.status !== "open" ? [filters.status] : TASK_STATUSES;
