@@ -19,7 +19,7 @@ import { sendDayPlans, type PlanWriter } from "@/server/data/day-plan";
 import { runPlaybooks } from "@/server/data/playbooks";
 import { winBackLostLeads } from "@/server/data/win-back";
 import { purgeDeletedLeads } from "@/server/data/data-safety";
-import { deliverTaskDueReminders } from "@/server/data/task-reminders";
+import { deliverScheduledTaskReminders, deliverTaskDueReminders } from "@/server/data/task-reminders";
 import { pushPendingNotifications, type PushSender } from "@/server/data/push";
 import { vapidKeysFrom } from "@/server/push/config";
 import { sendWebPush } from "@/server/push/web-push";
@@ -87,6 +87,14 @@ export async function runScheduled(env: CloudflareEnv, at = new Date(), deps: Sc
   } catch (error) {
     console.error("Task Grid reminders failed", { message: message(error) });
     await recordAppError(ctx, { source: "job", path: "Task Grid reminders", message: message(error) }, at);
+  }
+
+  try {
+    const reminded = await deliverScheduledTaskReminders(ctx, at);
+    if (reminded > 0) console.log(`Sent ${reminded} scheduled task reminder(s).`);
+  } catch (error) {
+    console.error("Scheduled task reminders failed", { message: message(error) });
+    await recordAppError(ctx, { source: "job", path: "Scheduled task reminders", message: message(error) }, at);
   }
 
   // Whatever landed in a bell this minute (reminders, assignments) also goes

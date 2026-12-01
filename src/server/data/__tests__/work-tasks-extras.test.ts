@@ -40,10 +40,9 @@ afterAll(async () => {
 const webm = () => new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, ...new Array(60).fill(0x42)]);
 
 describe("raising a task to an admin", () => {
-  it("lets an agent raise to an admin, but never to another agent", async () => {
-    await expect(createWorkTask(w.ctx, w.amit, { title: "Do Neha's work", assignee_id: w.neha.id })).rejects.toBeInstanceOf(
-      AccessDeniedError,
-    );
+  it("marks a task an agent gives an admin as raised, and one for another agent as not", async () => {
+    const peer = await createWorkTask(w.ctx, w.amit, { title: "Do Neha's work", assignee_id: w.neha.id });
+    expect(peer.raised).toBe(false);
     const task = await createWorkTask(w.ctx, w.amit, { title: "Insurer rejected the GMC quote", priority: "P1", assignee_id: w.admin.id });
     expect(task).toMatchObject({ kind: "assigned", raised: true, assignee_id: w.admin.id, created_by: w.amit.id });
 
@@ -65,17 +64,18 @@ describe("raising a task to an admin", () => {
     await setWorkTaskStatus(w.ctx, w.amit, task.id, "done");
   });
 
-  it("lets an agent raise their own to-do later, and lists only admins as recipients", async () => {
+  it("lets an agent hand their own to-do on later, and lists the whole team as recipients", async () => {
     const todo = await createWorkTask(w.ctx, w.amit, { title: "Client wants a premium discount" });
     expect(todo.raised).toBe(false);
     expect(taskPermissions(w.amit, todo).reassign).toBe(true);
-    await expect(updateWorkTask(w.ctx, w.amit, todo.id, { assignee_id: w.neha.id })).rejects.toBeInstanceOf(AccessDeniedError);
+    const other = await createWorkTask(w.ctx, w.amit, { title: "Quote follow-up" });
+    expect(await updateWorkTask(w.ctx, w.amit, other.id, { assignee_id: w.neha.id })).toMatchObject({ kind: "assigned", raised: false });
     const raised = await updateWorkTask(w.ctx, w.amit, todo.id, { assignee_id: w.admin.id });
     expect(raised).toMatchObject({ kind: "assigned", raised: true, assignee_id: w.admin.id });
 
     const forAgent = await taskRecipients(w.ctx, w.amit);
     expect(forAgent[0].id).toBe(w.amit.id);
-    expect(forAgent.slice(1).every((r) => r.role === "ADMIN")).toBe(true);
+    expect(forAgent.map((r) => r.id)).toEqual(expect.arrayContaining([w.neha.id, w.admin.id]));
     expect((await taskRecipients(w.ctx, w.admin)).map((r) => r.id)).toEqual(expect.arrayContaining([w.amit.id, w.neha.id]));
   });
 

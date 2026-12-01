@@ -633,6 +633,16 @@ export const workTasks = sqliteTable(
     approval_at: text("approval_at"),
     /** Repeats after it is done: the next one is created with the due date moved on. */
     repeat: text("repeat", { enum: WORK_TASK_REPEATS }).notNull().default("none"),
+    /** Days it repeats on, ISO weekdays "1,3,5" (1 Monday ... 7 Sunday); "" means every day (daily) or the due date's weekday (weekly). */
+    repeat_days: text("repeat_days").notNull().default(""),
+    /** Day of the month a monthly task falls on (1-31, short months use their last day); null: the due date's day. */
+    repeat_month_day: integer("repeat_month_day"),
+    /** A separate reminder before (or after) the due time, sent to the assignee's bell and WhatsApp (ISO UTC). */
+    remind_at: text("remind_at"),
+    /** The reminder's own text; empty uses the task's title and due time. */
+    remind_message: text("remind_message").notNull().default(""),
+    /** The remind_at that was last sent, so a new reminder time sends again. */
+    remind_sent_for: text("remind_sent_for"),
     /** The assignee paused its reminders until this time (ISO UTC). */
     snoozed_until: text("snoozed_until"),
     completed_at: text("completed_at"),
@@ -644,6 +654,7 @@ export const workTasks = sqliteTable(
     index("work_tasks_assignee_idx").on(t.assignee_id, t.status, t.due_at),
     index("work_tasks_creator_idx").on(t.created_by, t.status),
     index("work_tasks_lead_idx").on(t.lead_id),
+    index("work_tasks_remind_idx").on(t.remind_at),
     check("work_tasks_kind", sql`${t.kind} in (${inList(WORK_TASK_KINDS)})`),
     check("work_tasks_priority", sql`${t.priority} in (${inList(WORK_TASK_PRIORITIES)})`),
     check("work_tasks_status", sql`${t.status} in (${inList(WORK_TASK_STATUSES)})`),

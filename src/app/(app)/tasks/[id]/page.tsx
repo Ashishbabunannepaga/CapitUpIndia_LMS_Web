@@ -6,7 +6,6 @@ import { ArrowLeft, Eye, Link2 } from "lucide-react";
 import { ApprovalBadge, DueChip, PriorityBadge, RaisedBadge, TagChips, TaskStatusBadge } from "@/components/work-tasks/task-badges";
 import { ApprovalPanel } from "@/components/work-tasks/task-approval";
 import { SnoozeButtons } from "@/components/work-tasks/task-snooze";
-import { TASK_REPEAT_LABELS } from "@/lib/work-tasks";
 import { TaskEditor } from "@/components/work-tasks/task-editor";
 import { TemplateDialog } from "@/components/work-tasks/task-templates";
 import {
@@ -20,7 +19,7 @@ import {
 } from "@/components/work-tasks/task-thread";
 import { isAdmin, requireSession } from "@/lib/auth";
 import { businessDateOf, formatDateTime, formatNoteTimestamp } from "@/lib/dates";
-import { waitingOn } from "@/lib/work-tasks";
+import { describeRepeat, parseRepeatDays, waitingOn } from "@/lib/work-tasks";
 import { getTaskThread, taskRecipients } from "@/server/data/work-tasks";
 
 export const metadata: Metadata = { title: "Task" };
@@ -138,7 +137,15 @@ export default async function TaskPage({ params }: PageProps<"/tasks/[id]">) {
                 "—"
               )}
             </Row>
-            {task.repeat !== "none" ? <Row label="Repeats">{TASK_REPEAT_LABELS[task.repeat]}</Row> : null}
+            {task.repeat !== "none" ? (
+              <Row label="Repeats">{describeRepeat({ repeat: task.repeat, days: parseRepeatDays(task.repeat_days), monthDay: task.repeat_month_day }, task.due_at)}</Row>
+            ) : null}
+            {task.remind_at ? (
+              <Row label="Reminder">
+                {formatDateTime(task.remind_at)}
+                {task.remind_message ? <span className="block text-xs text-muted-foreground">&ldquo;{task.remind_message}&rdquo;</span> : null}
+              </Row>
+            ) : null}
             <Row label="Created">{formatDateTime(task.created_at)}</Row>
             {task.completed_at ? <Row label="Done">{formatDateTime(task.completed_at)}</Row> : null}
           </section>
@@ -164,6 +171,11 @@ export default async function TaskPage({ params }: PageProps<"/tasks/[id]">) {
                     tags: task.tags,
                     lead: task.lead_id && task.lead_name ? { id: task.lead_id, client_name: task.lead_name } : null,
                     repeat: task.repeat,
+                    repeat_days: parseRepeatDays(task.repeat_days),
+                    repeat_month_day: task.repeat_month_day,
+                    remind_date: task.remind_at ? businessDateOf(task.remind_at) : "",
+                    remind_time: task.remind_at ? timeFormat.format(new Date(task.remind_at)) : "",
+                    remind_message: task.remind_message,
                   }}
                 />
               ) : null}

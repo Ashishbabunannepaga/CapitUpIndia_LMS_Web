@@ -16,6 +16,7 @@ import type { DataContext } from "./context";
 import { planFacts } from "./day-plan";
 import { InvalidInputError } from "./errors";
 import { PLAYBOOK_ALERT_PREFIX } from "./playbooks";
+import { SCHEDULED_REMINDER_PREFIX } from "./task-reminders";
 import {
   type AudioExt,
   createWorkTask,
@@ -49,7 +50,7 @@ const WINDOW_MS = 60 * 60_000;
 const SNOOZED = "snoozed";
 const SNOOZE_MS = 60 * 60_000;
 /** Bell notifications that also go to WhatsApp (by their title). */
-const ALERT_PREFIXES = ["Due soon:", "Due now:", "Overdue by", "Still not done:", "New task from", "Approval needed", "Renewal step:", "Repeating task:", NEED_UPDATE_PREFIX];
+const ALERT_PREFIXES = ["Due soon:", "Due now:", "Overdue by", "Still not done:", "New task from", "Approval needed", "Renewal step:", "Repeating task:", SCHEDULED_REMINDER_PREFIX, NEED_UPDATE_PREFIX];
 /** Task chat messages ("Asha replied on: ..."), which also go to WhatsApp so the chat carries on there. */
 const CHAT_PATTERNS = ["% replied on: %", "% sent a voice note on: %"];
 /** A chat message waits this long, so someone who is in the app reads it there instead. */

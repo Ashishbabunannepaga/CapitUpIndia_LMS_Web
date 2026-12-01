@@ -252,3 +252,81 @@ export async function deliverTaskDueReminders(ctx: DataContext, at: Date = new D
   }
   return sent;
 }
+
+/** Bell (and WhatsApp) title of a scheduled task reminder; the WhatsApp alert is matched on it. */
+export const SCHEDULED_REMINDER_PREFIX = "Reminder:";
+/** A scheduled reminder older than this (the job was down) is marked sent without a message. */
+const SCHEDULED_STALE_MS = 12 * HOUR;
+
+/**
+ * Scheduled reminders ("remind me Tuesday 12:00" on a task due Tuesday 6:30
+ * PM): when a task's remind_at comes, the assignee gets a bell notification
+ * with the reminder's own text, which also goes to their WhatsApp. Each
+ * remind_at is sent once (remind_sent_for); a new time sends again. Done
+ * tasks are skipped. Returns how many went out.
+ */
+export async function deliverScheduledTaskReminders(ctx: DataContext, at: Date = new Date(), limit = BATCH): Promise<number> {
+  const stamp = at.toISOString();
+  const due = await ctx.db
+    .select({
+      id: workTasks.id,
+      title: workTasks.title,
+      status: workTasks.status,
+      due_at: workTasks.due_at,
+      priority: workTasks.priority,
+      assignee_id: workTasks.assignee_id,
+      lead_id: workTasks.lead_id,
+      kind: workTasks.kind,
+      remind_at: workTasks.remind_at,
+      remind_message: workTasks.remind_message,
+    })
+    .from(workTasks)
+    .where(
+      and(
+        isNotNull(workTasks.remind_at),
+        lte(workTasks.remind_at, stamp),
+        or(isNull(workTasks.remind_sent_for), ne(workTasks.remind_sent_for, workTasks.remind_at)),
+      ),
+    )
+    .orderBy(asc(workTasks.remind_at))
+    .limit(Math.max(limit, 1));
+  let sent = 0;
+  for (const task of due) {
+    const remindAt = task.remind_at!;
+    // Claim it first, so two overlapping runs never send it twice.
+    const claimed = await ctx.db
+      .update(workTasks)
+      .set({ remind_sent_for: remindAt })
+      .where(and(eq(workTasks.id, task.id), eq(workTasks.remind_at, remindAt), or(isNull(workTasks.remind_sent_for), ne(workTasks.remind_sent_for, remindAt))))
+      .returning({ id: workTasks.id });
+    if (!claimed.length) continue;
+    if (task.status === "done" || at.getTime() - Date.parse(remindAt) > SCHEDULED_STALE_MS) continue;
+    const body = [task.remind_message, `${task.priority} · ${task.due_at ? `due ${clock(task.due_at)}` : "no deadline"}`].filter(Boolean).join(" · ");
+    const writes: BatchItem<"sqlite">[] = [
+      ctx.db.insert(notifications).values({
+        user_id: task.assignee_id,
+        kind: "other",
+        title: `${SCHEDULED_REMINDER_PREFIX} ${task.title}`.slice(0, 300),
+        body: body.slice(0, 2000),
+        task_id: task.id,
+        lead_id: task.lead_id,
+        created_at: stamp,
+      }),
+    ];
+    if (task.kind === "assigned") {
+      writes.push(
+        ctx.db.insert(workTaskMessages).values({
+          task_id: task.id,
+          author_id: null,
+          author_name: "Reminder",
+          kind: "system",
+          body: `Reminder sent${task.remind_message ? `: "${task.remind_message}"` : "."}`.slice(0, 4000),
+          created_at: stamp,
+        }),
+      );
+    }
+    await ctx.db.batch(writes as [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]]);
+    sent += 1;
+  }
+  return sent;
+}

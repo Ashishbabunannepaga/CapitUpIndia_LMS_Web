@@ -9,11 +9,13 @@ import {
   isTaskPriority,
   isTaskRepeat,
   isTaskStatus,
+  describeRepeat,
   nextRepeatDue,
+  parseRepeatDays,
   parseTags,
+  repeatDaysText,
   tagsFromLead,
   TASK_PRIORITY_LABELS,
-  TASK_REPEAT_LABELS,
   TASK_STATUS_LABELS,
   type TaskPriority,
   type TaskStatus,
@@ -32,9 +34,8 @@ import { AccessDeniedError, InvalidInputError } from "./errors";
 //   * An assigned task (and its conversation) is seen only by its assignee
 //     and the person who gave it: not other agents, not other admins. A task
 //     nobody gave (a renewal playbook step) is also seen by the admins, since
-//     it escalates to them. Admins give tasks to anyone; an agent keeps their
-//     own to-dos and can raise a task to an admin (`raised`), but never puts
-//     work on another agent.
+//     it escalates to them. Anyone gives a task to anyone on the team
+//     (peer to peer); a task an agent gives an admin is marked `raised`.
 //   * The giver edits an assigned task; its assignee moves its status and
 //     talks in the thread. Anyone who sees a task can write in it.
 
@@ -93,8 +94,8 @@ export function taskPermissions(actor: Actor, task: WorkTask) {
     status: canSetStatus(actor, task),
     nudge: task.kind === "assigned" && edit && task.assignee_id !== actor.id && task.status !== "done",
     delete: edit,
-    // Admins hand work to anyone; an agent can raise their own to-do (or a task they raised) to an admin.
-    reassign: edit && (isAdmin(actor) || task.kind === "personal" || task.raised),
+    // Whoever may edit a task can hand it to anyone on the team.
+    reassign: edit,
   };
 }
 
@@ -258,7 +259,17 @@ export type NewWorkTask = {
   approval?: boolean;
   /** none, daily, weekly or monthly; a repeating task needs a due date. */
   repeat?: string;
+  /** Weekdays it repeats on (1 Monday ... 7 Sunday): several for daily, one for weekly. */
+  repeat_days?: string | readonly number[];
+  /** Day of the month (1-31) for a monthly task. */
+  repeat_month_day?: number | null;
+  /** A separate reminder to the assignee (bell and WhatsApp) at this time; null for none. */
+  remind_at?: string | null;
+  /** The reminder's own words. */
+  remind_message?: string;
 };
+
+export const REMIND_MESSAGE_MAX = 500;
 
 async function checkLead(ctx: DataContext, actor: Actor, leadId: number | null | undefined) {
   if (!leadId) return null;
@@ -274,28 +285,58 @@ async function checkAssignee(ctx: DataContext, actor: Actor, id: string): Promis
   const member = await ctx.db.query.profiles.findFirst({
     where: eq(profiles.id, id),
   });
-  // Agents may only raise work to an admin, never hand it to another agent.
-  if (!isAdmin(actor) && member?.role !== "ADMIN") throw new AccessDeniedError("You can raise a task to an admin, not to another agent.");
+  // Peer to peer: anyone can give a task to anyone active on the team.
   if (!member?.is_active) throw new InvalidInputError("Pick an active team member.");
   return member;
 }
 
-/** Who the caller can put a task on: admins pick anyone active; agents themselves or an admin. */
+/** Who the caller can put a task on: themselves first, then everyone active on the team. */
 export async function taskRecipients(ctx: DataContext, actor: Actor): Promise<{ id: string; full_name: string; role: string }[]> {
   const rows = await ctx.db
     .select({ id: profiles.id, full_name: profiles.full_name, role: profiles.role })
     .from(profiles)
-    .where(and(eq(profiles.is_active, true), isAdmin(actor) ? undefined : or(eq(profiles.role, "ADMIN"), eq(profiles.id, actor.id))))
+    .where(eq(profiles.is_active, true))
     .orderBy(asc(profiles.full_name));
   const me = rows.find((r) => r.id === actor.id) ?? { id: actor.id, full_name: actor.full_name, role: actor.role };
   return [me, ...rows.filter((r) => r.id !== actor.id)];
 }
 
-function checkRepeat(repeat: string | undefined, dueAt: string | null) {
+function checkRepeat(
+  repeat: string | undefined,
+  dueAt: string | null,
+  daysInput: string | readonly number[] | undefined,
+  monthDayInput: number | null | undefined,
+) {
   const value = repeat ?? "none";
   if (!isTaskRepeat(value)) throw new InvalidInputError("Pick how often it repeats.");
   if (value !== "none" && !dueAt) throw new InvalidInputError("A repeating task needs a due date.");
-  return value;
+  const days = parseRepeatDays(daysInput ?? "");
+  let repeat_days = "";
+  let repeat_month_day: number | null = null;
+  if (value === "daily") {
+    if (typeof daysInput !== "undefined" && daysInput !== "" && days.length === 0) throw new InvalidInputError("Pick at least one day.");
+    repeat_days = repeatDaysText(days);
+  } else if (value === "weekly") {
+    if (days.length > 1) throw new InvalidInputError("A weekly task repeats on one day. Pick Every day to choose several.");
+    repeat_days = days.join(",");
+  } else if (value === "monthly" && monthDayInput != null) {
+    if (!Number.isInteger(monthDayInput) || monthDayInput < 1 || monthDayInput > 31)
+      throw new InvalidInputError("Pick a day of the month from 1 to 31.");
+    repeat_month_day = monthDayInput;
+  }
+  return { repeat: value, repeat_days, repeat_month_day };
+}
+
+function checkReminder(remindAt: string | null | undefined, message: string | undefined, previous: string | null = null) {
+  const remind_message = (message ?? "").replace(/\s+/g, " ").trim();
+  if (remind_message.length > REMIND_MESSAGE_MAX) throw new InvalidInputError("Keep the reminder message under 500 characters.");
+  if (!remindAt) return { remind_at: null, remind_message };
+  if (Number.isNaN(Date.parse(remindAt))) throw new InvalidInputError("Pick a valid reminder time.");
+  const remind_at = new Date(remindAt).toISOString();
+  // A new reminder time must still be ahead (a minute's grace for slow forms); an unchanged one may have passed.
+  if (remind_at !== previous && Date.parse(remind_at) < Date.now() - 60_000)
+    throw new InvalidInputError("Pick a reminder time that hasn't passed yet.");
+  return { remind_at, remind_message };
 }
 
 function checkText(input: { title?: string; description?: string; priority?: string; due_at?: string | null }) {
@@ -333,22 +374,25 @@ function dueText(dueAt: string | null): string {
 /** A task for the caller (personal) or, for admins, given to someone (assigned). */
 export async function createWorkTask(ctx: DataContext, actor: Actor, input: NewWorkTask): Promise<WorkTask> {
   const fields = checkText(input);
-  const repeat = checkRepeat(input.repeat, fields.due_at);
+  const schedule = checkRepeat(input.repeat, fields.due_at, input.repeat_days, input.repeat_month_day);
+  const reminder = checkReminder(input.remind_at, input.remind_message);
   const member = await checkAssignee(ctx, actor, input.assignee_id || actor.id);
   const lead = await checkLead(ctx, actor, input.lead_id);
   const tags = parseTags([...parseTags(input.tags ?? ""), ...(lead && input.autoTag !== false ? tagsFromLead(lead) : [])]);
   const kind = member.id === actor.id ? "personal" : "assigned";
-  const raised = kind === "assigned" && !isAdmin(actor);
+  // Anyone can give anyone a task; it counts as "raised" when it goes up to an admin.
+  const raised = kind === "assigned" && !isAdmin(actor) && member.role === "ADMIN";
   const approval = raised && input.approval ? ("pending" as const) : null;
 
   const [task] = await ctx.db
     .insert(workTasks)
     .values({
       ...fields,
+      ...schedule,
+      ...reminder,
       kind,
       raised,
       approval,
-      repeat,
       assignee_id: member.id,
       created_by: actor.id,
       created_by_name: actor.full_name,
@@ -476,22 +520,37 @@ export async function updateWorkTask(ctx: DataContext, actor: Actor, id: number,
     priority: changes.priority ?? task.priority,
     due_at: changes.due_at === undefined ? task.due_at : changes.due_at,
   });
-  const repeat = checkRepeat(changes.repeat ?? task.repeat, fields.due_at);
+  const repeatChanged = changes.repeat !== undefined || changes.repeat_days !== undefined || changes.repeat_month_day !== undefined;
+  const schedule = checkRepeat(
+    changes.repeat ?? task.repeat,
+    fields.due_at,
+    changes.repeat_days ?? (repeatChanged ? "" : task.repeat_days),
+    changes.repeat_month_day === undefined ? (repeatChanged ? null : task.repeat_month_day) : changes.repeat_month_day,
+  );
+  const repeat = schedule.repeat;
+  const reminder =
+    changes.remind_at === undefined && changes.remind_message === undefined
+      ? null
+      : checkReminder(
+          changes.remind_at === undefined ? task.remind_at : changes.remind_at,
+          changes.remind_message ?? task.remind_message,
+          task.remind_at,
+        );
   const lead = changes.lead_id === undefined ? undefined : await checkLead(ctx, actor, changes.lead_id);
   let member: Actor | null = null;
   if (changes.assignee_id && changes.assignee_id !== task.assignee_id) {
-    // Admins hand a task to anyone; agents only raise their own to an admin (checkAssignee).
     member = await checkAssignee(ctx, actor, changes.assignee_id);
   }
   const values = {
     ...fields,
-    repeat,
+    ...schedule,
+    ...(reminder ?? {}),
     ...(lead !== undefined ? { lead_id: lead?.id ?? null } : {}),
     ...(member
       ? {
           assignee_id: member.id,
           kind: member.id === actor.id && task.kind === "personal" ? ("personal" as const) : ("assigned" as const),
-          raised: member.id !== actor.id && member.role === "ADMIN" && (task.raised || !isAdmin(actor)),
+          raised: member.id !== actor.id && member.role === "ADMIN" && !isAdmin(actor),
           seen_at: null,
         }
       : {}),
@@ -505,6 +564,11 @@ export async function updateWorkTask(ctx: DataContext, actor: Actor, id: number,
     due_at: task.due_at,
     lead_id: task.lead_id,
     assignee_id: task.assignee_id,
+    repeat: task.repeat,
+    repeat_days: task.repeat_days,
+    repeat_month_day: task.repeat_month_day,
+    remind_at: task.remind_at,
+    remind_message: task.remind_message,
   };
   const after = { ...before, ...values };
   delete (after as Record<string, unknown>).updated_at;
@@ -517,7 +581,17 @@ export async function updateWorkTask(ctx: DataContext, actor: Actor, id: number,
   if (fields.priority !== task.priority) notes.push(`priority to ${TASK_PRIORITY_LABELS[fields.priority]}`);
   if (fields.due_at !== task.due_at)
     notes.push(fields.due_at ? `due date to ${dueText(fields.due_at).replace(/^Due /, "")}` : "no deadline");
-  if (repeat !== task.repeat) notes.push(`repeat to ${TASK_REPEAT_LABELS[repeat].toLowerCase()}`);
+  const ruleText = describeRepeat(
+    { repeat, days: parseRepeatDays(schedule.repeat_days), monthDay: schedule.repeat_month_day },
+    fields.due_at,
+  );
+  const oldRuleText = describeRepeat(
+    { repeat: task.repeat, days: parseRepeatDays(task.repeat_days), monthDay: task.repeat_month_day },
+    task.due_at,
+  );
+  if (repeat !== task.repeat || ruleText !== oldRuleText) notes.push(`repeat to ${ruleText.toLowerCase()}`);
+  if (reminder && reminder.remind_at !== task.remind_at)
+    notes.push(reminder.remind_at ? `the reminder to ${dueText(reminder.remind_at).replace(/^Due /, "")}` : "no reminder");
 
   const writes: BatchItem<"sqlite">[] = [
     ctx.db.update(workTasks).set(values).where(eq(workTasks.id, id)),
@@ -655,7 +729,9 @@ async function createNextOccurrence(ctx: DataContext, actor: Actor, task: WorkTa
     .where(and(eq(workTasks.id, task.id), eq(workTasks.repeat, task.repeat)))
     .returning({ id: workTasks.id });
   if (!claimed.length) return;
-  const due = nextRepeatDue(task.due_at, task.repeat, now);
+  const due = nextRepeatDue(task.due_at, task.repeat, now, { days: parseRepeatDays(task.repeat_days), monthDay: task.repeat_month_day });
+  // The reminder keeps its distance from the due time (say, 6.5 hours before).
+  const remindAt = task.remind_at ? new Date(Date.parse(task.remind_at) + Date.parse(due) - Date.parse(task.due_at)).toISOString() : null;
   const [next] = await ctx.db
     .insert(workTasks)
     .values({
@@ -665,6 +741,10 @@ async function createNextOccurrence(ctx: DataContext, actor: Actor, task: WorkTa
       priority: task.priority,
       due_at: due,
       repeat: task.repeat,
+      repeat_days: task.repeat_days,
+      repeat_month_day: task.repeat_month_day,
+      remind_at: remindAt,
+      remind_message: task.remind_message,
       assignee_id: task.assignee_id,
       created_by: task.created_by,
       created_by_name: task.created_by_name,
@@ -673,7 +753,10 @@ async function createNextOccurrence(ctx: DataContext, actor: Actor, task: WorkTa
     })
     .returning({ id: workTasks.id });
   const tags = await ctx.db.select({ tag: workTaskTags.tag }).from(workTaskTags).where(eq(workTaskTags.task_id, task.id));
-  const label = TASK_REPEAT_LABELS[task.repeat].toLowerCase();
+  const label = describeRepeat(
+    { repeat: task.repeat, days: parseRepeatDays(task.repeat_days), monthDay: task.repeat_month_day },
+    task.due_at,
+  ).replace(/^Every/, "every");
   const writes: BatchItem<"sqlite">[] = [
     ctx.db.insert(workTaskMessages).values({
       task_id: next.id,

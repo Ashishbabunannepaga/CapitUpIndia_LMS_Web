@@ -13,10 +13,17 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
-import { addDays, formatDate, todayInBusinessTz } from "@/lib/dates";
+import { addDays, businessDateOf, formatDate, formatDateTime, todayInBusinessTz } from "@/lib/dates";
 import { safeAction } from "@/lib/safe-action";
 import {
+  describeRepeat,
+  firstRepeatDue,
+  isoWeekday,
   parseTags,
+  WEEKDAY_LETTERS,
+  WEEKDAY_NAMES,
+  WEEKDAYS,
+  WORKING_DAYS,
   TASK_PRIORITIES,
   TASK_PRIORITY_LABELS,
   TASK_REPEAT_LABELS,
@@ -50,13 +57,20 @@ export type EditableWorkTask = {
   tags: string[];
   lead: LeadRef | null;
   repeat: TaskRepeat;
+  repeat_days: number[];
+  repeat_month_day: number | null;
+  remind_date: string;
+  remind_time: string;
+  remind_message: string;
 };
 
 /**
- * New task (or edit). Admins pick who it is for: themselves makes a private
- * to-do, anyone else an assigned task with a shared thread. Agents keep a
- * private to-do or raise it to an admin. A template fills the form; linking
- * a lead suggests a due date from its renewal and tags from its product.
+ * New task (or edit). Pick who it is for: yourself makes a private to-do,
+ * anyone else on the team an assigned task with a shared thread. Repeats work
+ * like a phone alarm: day dots for every day, one weekday, or a day of the
+ * month, each with a time. A separate reminder can go out before the due
+ * time with its own message (bell and WhatsApp). A template fills the form;
+ * linking a lead suggests a due date from its renewal and tags from its product.
  */
 export function TaskEditor({
   members,
@@ -67,7 +81,7 @@ export function TaskEditor({
   templates,
   trigger,
 }: {
-  /** Who the task can be for (from taskRecipients): admins see everyone, agents themselves and the admins. Undefined: always the caller. */
+  /** Who the task can be for (from taskRecipients): the caller, then everyone active. Undefined: always the caller. */
   members?: Member[];
   /** Whether the caller is an admin (changes the wording: give vs raise). */
   admin?: boolean;
@@ -83,6 +97,27 @@ export function TaskEditor({
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const [due, setDue] = useState(task?.due_date ?? "");
+  const [time, setTime] = useState(task?.due_time || "18:00");
+  const [repeat, setRepeat] = useState<TaskRepeat>(task?.repeat ?? "none");
+  const startDay = task?.due_date || todayInBusinessTz();
+  const [days, setDays] = useState<number[]>(
+    task?.repeat === "daily" && task.repeat_days.length
+      ? task.repeat_days
+      : task?.repeat === "weekly" && task.repeat_days.length
+        ? task.repeat_days
+        : [...WEEKDAYS],
+  );
+  const [weekday, setWeekday] = useState<number>(
+    task?.repeat === "weekly" && task.repeat_days[0] ? task.repeat_days[0] : isoWeekday(startDay),
+  );
+  const [monthDay, setMonthDay] = useState<number>(task?.repeat_month_day ?? Number(startDay.slice(8, 10)));
+  // While the repeat is as saved, an edit keeps the task's own due date.
+  const [ruleTouched, setRuleTouched] = useState(false);
+  const [remindOn, setRemindOn] = useState(Boolean(task?.remind_date));
+  const [remindDate, setRemindDate] = useState(task?.remind_date ?? "");
+  const [remindTime, setRemindTime] = useState(task?.remind_time || "10:00");
+  // When the dialog opened, to warn about a reminder time that has passed.
+  const [openedAt, setOpenedAt] = useState(0);
   const [tags, setTags] = useState((task?.tags ?? []).join(", "));
   const [suggestion, setSuggestion] = useState<{
     due: DueSuggestion | null;
@@ -92,6 +127,27 @@ export function TaskEditor({
   const detailsRef = useRef<HTMLTextAreaElement>(null);
   const priorityRef = useRef<HTMLSelectElement>(null);
   const editing = Boolean(task);
+
+  const rule = {
+    repeat,
+    days: repeat === "weekly" ? [weekday] : repeat === "daily" ? days : [],
+    monthDay: repeat === "monthly" ? monthDay : null,
+  };
+  const repeatDue =
+    repeat === "none"
+      ? null
+      : !ruleTouched && editing && task?.due_date && task.repeat === repeat
+        ? task.due_date
+        : (() => {
+            const at = firstRepeatDue(rule, time || "18:00");
+            return at ? businessDateOf(at) : "";
+          })();
+  const dueDate = repeat === "none" ? due : (repeatDue ?? "");
+  const touch = () => setRuleTouched(true);
+  const toggleDay = (d: number) => {
+    touch();
+    setDays((current) => (current.includes(d) ? current.filter((x) => x !== d) : [...current, d].sort((a, b) => a - b)));
+  };
 
   function applyTemplate(id: string) {
     const t = templates?.find((x) => String(x.id) === id);
@@ -130,7 +186,10 @@ export function TaskEditor({
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
-        if (next) setError(null);
+        if (next) {
+          setError(null);
+          setOpenedAt(Date.now());
+        }
       }}
     >
       <Dialog.Trigger asChild>
@@ -153,9 +212,7 @@ export function TaskEditor({
               <Dialog.Description className="text-sm text-muted-foreground">
                 {!members
                   ? "Only you see your own tasks."
-                  : admin
-                    ? "Give it to someone for a shared thread, or keep it as your own private to-do."
-                    : "Keep it as your private to-do, or raise it to an admin to get their help in a shared thread."}
+                  : "Give it to anyone on the team for a shared thread, or keep it as your own private to-do."}
               </Dialog.Description>
             </div>
             <Dialog.Close asChild>
@@ -222,52 +279,181 @@ export function TaskEditor({
               </div>
               {members ? (
                 <div className="space-y-1.5">
-                  <Label htmlFor="task-assignee">{admin ? "For" : "For / raise to"}</Label>
-                  <NativeSelect
-                    id="task-assignee"
-                    name="assignee"
-                    defaultValue={task?.assignee_id ?? defaultAssignee ?? currentUserId}
-                  >
+                  <Label htmlFor="task-assignee">For</Label>
+                  <NativeSelect id="task-assignee" name="assignee" defaultValue={task?.assignee_id ?? defaultAssignee ?? currentUserId}>
                     {members.map((m) => (
                       <option key={m.id} value={m.id}>
-                        {m.id === currentUserId
-                          ? `Me (private to-do)`
-                          : admin
-                            ? `${m.full_name}${m.role === "ADMIN" ? " (admin)" : ""}`
-                            : `Raise to ${m.full_name} (admin)`}
+                        {m.id === currentUserId ? `Me (private to-do)` : `${m.full_name}${m.role === "ADMIN" ? " (admin)" : ""}`}
                       </option>
                     ))}
                   </NativeSelect>
                   {!admin && !task ? (
                     <label className="flex items-center gap-2 pt-1 text-xs text-muted-foreground">
                       <input type="checkbox" name="approval" value="on" className="size-4 accent-primary" />
-                      Ask for approval (the admin gets Approve / Reject)
+                      Ask for approval when it goes to an admin (they get Approve / Reject)
                     </label>
                   ) : null}
                 </div>
               ) : (
                 <input type="hidden" name="assignee" value="" />
               )}
-              <div className="space-y-1.5">
-                <Label htmlFor="task-due">Due date</Label>
-                <Input id="task-due" type="date" name="due_date" value={due} onChange={(e) => setDue(e.target.value)} />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="task-time">Time</Label>
-                <Input id="task-time" type="time" name="due_time" defaultValue={task?.due_time || "18:00"} />
-              </div>
               <div className="space-y-1.5 sm:col-span-2">
                 <Label htmlFor="task-repeat">Repeats</Label>
-                <NativeSelect id="task-repeat" name="repeat" defaultValue={task?.repeat ?? "none"}>
+                <NativeSelect
+                  id="task-repeat"
+                  name="repeat"
+                  value={repeat}
+                  onChange={(e) => {
+                    touch();
+                    setRepeat(e.target.value as TaskRepeat);
+                  }}
+                >
                   {TASK_REPEATS.map((r) => (
                     <option key={r} value={r}>
                       {TASK_REPEAT_LABELS[r]}
                     </option>
                   ))}
                 </NativeSelect>
-                <p className="text-xs text-muted-foreground">When it&apos;s done, the next one is created with the due date moved on.</p>
               </div>
+              {repeat === "none" ? (
+                <div className="space-y-1.5">
+                  <Label htmlFor="task-due">Due date</Label>
+                  <Input id="task-due" type="date" name="due_date" value={due} onChange={(e) => setDue(e.target.value)} />
+                </div>
+              ) : (
+                <input type="hidden" name="due_date" value={dueDate} />
+              )}
+              {repeat === "daily" ? (
+                <fieldset className="space-y-1.5 sm:col-span-2">
+                  <legend className="mb-1.5 text-sm font-medium">On these days</legend>
+                  <DayDots selected={days} onToggle={toggleDay} />
+                  <div className="flex gap-3 text-xs">
+                    <button type="button" className="text-primary hover:underline" onClick={() => (touch(), setDays([...WEEKDAYS]))}>
+                      Every day
+                    </button>
+                    <button type="button" className="text-primary hover:underline" onClick={() => (touch(), setDays([...WORKING_DAYS]))}>
+                      Mon to Sat
+                    </button>
+                  </div>
+                  <input type="hidden" name="repeat_days" value={days.join(",")} />
+                </fieldset>
+              ) : null}
+              {repeat === "weekly" ? (
+                <fieldset className="space-y-1.5 sm:col-span-2">
+                  <legend className="mb-1.5 text-sm font-medium">Every week on</legend>
+                  <DayDots selected={[weekday]} onToggle={(d) => (touch(), setWeekday(d))} single />
+                  <input type="hidden" name="repeat_days" value={String(weekday)} />
+                </fieldset>
+              ) : null}
+              {repeat === "monthly" ? (
+                <div className="space-y-1.5">
+                  <Label htmlFor="task-month-day">Day of the month</Label>
+                  <NativeSelect
+                    id="task-month-day"
+                    name="repeat_month_day"
+                    value={monthDay}
+                    onChange={(e) => {
+                      touch();
+                      setMonthDay(Number(e.target.value));
+                    }}
+                  >
+                    {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                        {d > 28 ? " (or the month's last day)" : ""}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                </div>
+              ) : null}
+              <div className="space-y-1.5">
+                <Label htmlFor="task-time">Time</Label>
+                <Input
+                  id="task-time"
+                  type="time"
+                  name="due_time"
+                  value={time}
+                  onChange={(e) => {
+                    setTime(e.target.value);
+                    touch();
+                  }}
+                />
+              </div>
+              {repeat !== "none" ? (
+                <p className="text-xs text-muted-foreground sm:col-span-2">
+                  {describeRepeat(rule)} at {time || "18:00"}. {dueDate ? `First due ${formatDate(dueDate)}. ` : "Pick at least one day. "}
+                  When one is done, the next is created.
+                </p>
+              ) : null}
             </div>
+
+            <fieldset className="space-y-2 rounded-xl border p-3">
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <input
+                  type="checkbox"
+                  className="size-4 accent-primary"
+                  checked={remindOn}
+                  onChange={(e) => {
+                    setRemindOn(e.target.checked);
+                    if (e.target.checked && !remindDate) setRemindDate(dueDate || todayInBusinessTz());
+                    if (e.target.checked && !task?.remind_time && dueDate === todayInBusinessTz()) setRemindTime(nextHour());
+                  }}
+                />
+                Schedule a reminder
+              </label>
+              {remindOn ? (
+                <>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="task-remind-date">Date</Label>
+                      <Input
+                        id="task-remind-date"
+                        type="date"
+                        value={remindDate}
+                        onChange={(e) => setRemindDate(e.target.value)}
+                        required
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="task-remind-time">Time</Label>
+                      <Input
+                        id="task-remind-time"
+                        type="time"
+                        value={remindTime}
+                        onChange={(e) => setRemindTime(e.target.value)}
+                        required
+                      />
+                    </div>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="task-remind-message">WhatsApp message</Label>
+                    <Textarea
+                      id="task-remind-message"
+                      name="remind_message"
+                      rows={2}
+                      maxLength={500}
+                      defaultValue={task?.remind_message}
+                      placeholder="Call Rajesh for the GMC renewal documents before lunch."
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      Goes to the person&apos;s bell and WhatsApp at that time
+                      {remindDate && remindTime ? ` (${formatDateTime(`${remindDate}T${remindTime}:00+05:30`)})` : ""}. Repeating tasks keep
+                      the same gap before each due time.
+                    </p>
+                    {remindDate &&
+                    remindTime &&
+                    remindDate !== task?.remind_date &&
+                    Date.parse(`${remindDate}T${remindTime}:00+05:30`) < openedAt ? (
+                      <p className="text-xs text-destructive">That time has already passed. Pick a later one.</p>
+                    ) : null}
+                  </div>
+                </>
+              ) : (
+                <input type="hidden" name="remind_message" value="" />
+              )}
+              <input type="hidden" name="remind_date" value={remindOn ? remindDate : ""} />
+              <input type="hidden" name="remind_time" value={remindOn ? remindTime : ""} />
+            </fieldset>
 
             <div className="space-y-1.5">
               <Label>Lead</Label>
@@ -328,5 +514,38 @@ export function TaskEditor({
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
+  );
+}
+
+/** The next whole hour in India, for a reminder set on a task due today. */
+function nextHour(): string {
+  const hour = Number(new Intl.DateTimeFormat("en-GB", { hour: "2-digit", hourCycle: "h23", timeZone: "Asia/Kolkata" }).format(new Date()));
+  return `${String(Math.min(hour + 1, 23)).padStart(2, "0")}:00`;
+}
+
+/** M T W T F S S dots, like a phone alarm. */
+function DayDots({ selected, onToggle, single = false }: { selected: number[]; onToggle: (day: number) => void; single?: boolean }) {
+  return (
+    <div className="flex flex-wrap gap-1.5" role={single ? "radiogroup" : "group"}>
+      {WEEKDAYS.map((d) => {
+        const on = selected.includes(d);
+        return (
+          <button
+            key={d}
+            type="button"
+            role={single ? "radio" : "checkbox"}
+            aria-checked={on}
+            aria-label={WEEKDAY_NAMES[d]}
+            title={WEEKDAY_NAMES[d]}
+            onClick={() => onToggle(d)}
+            className={`flex size-9 items-center justify-center rounded-full border text-sm font-medium transition-colors ${
+              on ? "border-primary bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:border-primary/60"
+            }`}
+          >
+            {WEEKDAY_LETTERS[d]}
+          </button>
+        );
+      })}
+    </div>
   );
 }

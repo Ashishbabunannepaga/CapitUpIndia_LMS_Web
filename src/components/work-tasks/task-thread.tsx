@@ -49,7 +49,11 @@ function initials(name: string) {
     .join("");
 }
 
-/** The conversation: messages as bubbles, system lines as quiet activity, oldest first. */
+/**
+ * The conversation: messages as bubbles, oldest first, so it reads like a
+ * chat. The activity log (assigned, status moves, reminders, edits) is
+ * hidden behind a "History" link and shows as quiet lines when opened.
+ */
 export function MessageList({
   messages,
   currentUserId,
@@ -59,62 +63,84 @@ export function MessageList({
   currentUserId: string;
   compact?: boolean;
 }) {
-  if (!messages.length)
-    return <p className="py-4 text-center text-sm text-muted-foreground">No messages yet. Ask a question or post an update.</p>;
+  const [history, setHistory] = useState(false);
+  const systemCount = messages.filter((m) => m.kind === "system").length;
+  const shown = history ? messages : messages.filter((m) => m.kind !== "system");
+  const toggle =
+    systemCount > 0 ? (
+      <button
+        type="button"
+        onClick={() => setHistory((v) => !v)}
+        aria-expanded={history}
+        className="text-xs font-medium text-muted-foreground underline-offset-2 hover:text-primary hover:underline"
+      >
+        {history ? "Hide history" : `History (${systemCount})`}
+      </button>
+    ) : null;
+  if (!shown.length)
+    return (
+      <div className="space-y-2 py-4 text-center">
+        <p className="text-sm text-muted-foreground">No messages yet. Ask a question or post an update.</p>
+        {toggle}
+      </div>
+    );
   return (
-    <ol className={cn("space-y-3", compact && "space-y-2")}>
-      {messages.map((m) =>
-        m.kind === "system" ? (
-          <li key={m.id} className="flex items-center gap-2 text-xs text-muted-foreground">
-            <span className="h-px flex-1 bg-border" />
-            <span className="max-w-[80%] text-center">
-              {m.body} · {formatNoteTimestamp(m.created_at)}
-            </span>
-            <span className="h-px flex-1 bg-border" />
-          </li>
-        ) : (
-          <li key={m.id} className={cn("flex gap-2.5", m.author_id === currentUserId && "flex-row-reverse")}>
-            {!compact ? (
-              <span
-                className="flex size-8 shrink-0 items-center justify-center rounded-full bg-brand-100 text-xs font-medium text-brand-800"
-                aria-hidden
-              >
-                {initials(m.author_name)}
+    <div className="space-y-3">
+      {toggle ? <div className="flex justify-end">{toggle}</div> : null}
+      <ol className={cn("space-y-3", compact && "space-y-2")}>
+        {shown.map((m) =>
+          m.kind === "system" ? (
+            <li key={m.id} className="flex items-center gap-2 text-xs text-muted-foreground">
+              <span className="h-px flex-1 bg-border" />
+              <span className="max-w-[80%] text-center">
+                {m.body} · {formatNoteTimestamp(m.created_at)}
               </span>
-            ) : null}
-            <div
-              className={cn(
-                "max-w-[85%] rounded-2xl px-3.5 py-2 text-sm",
-                m.author_id === currentUserId ? "rounded-tr-sm bg-primary text-primary-foreground" : "rounded-tl-sm bg-muted",
-              )}
-            >
-              <p
+              <span className="h-px flex-1 bg-border" />
+            </li>
+          ) : (
+            <li key={m.id} className={cn("flex gap-2.5", m.author_id === currentUserId && "flex-row-reverse")}>
+              {!compact ? (
+                <span
+                  className="flex size-8 shrink-0 items-center justify-center rounded-full bg-brand-100 text-xs font-medium text-brand-800"
+                  aria-hidden
+                >
+                  {initials(m.author_name)}
+                </span>
+              ) : null}
+              <div
                 className={cn(
-                  "mb-0.5 flex items-center gap-2 text-[11px]",
-                  m.author_id === currentUserId ? "text-primary-foreground/75" : "text-muted-foreground",
+                  "max-w-[85%] rounded-2xl px-3.5 py-2 text-sm",
+                  m.author_id === currentUserId ? "rounded-tr-sm bg-primary text-primary-foreground" : "rounded-tl-sm bg-muted",
                 )}
               >
-                <span className="font-medium">{m.author_id === currentUserId ? "You" : m.author_name}</span>
-                <span>{formatNoteTimestamp(m.created_at)}</span>
-                {m.via === "voice" ? <VoiceMark recorded={Boolean(m.audio_key)} /> : null}
-              </p>
-              {m.audio_key ? (
-                <audio
-                  controls
-                  preload="none"
-                  src={`/tasks/${m.task_id}/voice?m=${m.id}`}
-                  className="my-1 h-9 w-64 max-w-full"
-                  aria-label={`Voice note from ${m.author_name}${m.audio_ms ? `, ${clock(m.audio_ms)}` : ""}`}
-                />
-              ) : null}
-              {m.audio_key && /^Voice note \(\d+:\d{2}\)$/.test(m.body) ? null : (
-                <p className={cn("break-words whitespace-pre-wrap", m.audio_key && "text-[13px] opacity-90")}>{m.body}</p>
-              )}
-            </div>
-          </li>
-        ),
-      )}
-    </ol>
+                <p
+                  className={cn(
+                    "mb-0.5 flex items-center gap-2 text-[11px]",
+                    m.author_id === currentUserId ? "text-primary-foreground/75" : "text-muted-foreground",
+                  )}
+                >
+                  <span className="font-medium">{m.author_id === currentUserId ? "You" : m.author_name}</span>
+                  <span>{formatNoteTimestamp(m.created_at)}</span>
+                  {m.via === "voice" ? <VoiceMark recorded={Boolean(m.audio_key)} /> : null}
+                </p>
+                {m.audio_key ? (
+                  <audio
+                    controls
+                    preload="none"
+                    src={`/tasks/${m.task_id}/voice?m=${m.id}`}
+                    className="my-1 h-9 w-64 max-w-full"
+                    aria-label={`Voice note from ${m.author_name}${m.audio_ms ? `, ${clock(m.audio_ms)}` : ""}`}
+                  />
+                ) : null}
+                {m.audio_key && /^Voice note \(\d+:\d{2}\)$/.test(m.body) ? null : (
+                  <p className={cn("break-words whitespace-pre-wrap", m.audio_key && "text-[13px] opacity-90")}>{m.body}</p>
+                )}
+              </div>
+            </li>
+          ),
+        )}
+      </ol>
+    </div>
   );
 }
 
@@ -418,7 +444,10 @@ export function VoiceRecorder({ taskId }: { taskId: number }) {
       return;
     }
     const mimeType = RECORDER_TYPES.find((t) => MediaRecorder.isTypeSupported(t));
-    const rec = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), audioBitsPerSecond: 32_000 });
+    const rec = new MediaRecorder(stream, {
+      ...(mimeType ? { mimeType } : {}),
+      audioBitsPerSecond: 32_000,
+    });
     chunks.current = [];
     cancelled.current = false;
     rec.ondataavailable = (e) => {
@@ -432,7 +461,12 @@ export function VoiceRecorder({ taskId }: { taskId: number }) {
         setState("idle");
         return;
       }
-      void send(new Blob(chunks.current, { type: rec.mimeType || mimeType || "audio/webm" }), duration);
+      void send(
+        new Blob(chunks.current, {
+          type: rec.mimeType || mimeType || "audio/webm",
+        }),
+        duration,
+      );
     };
     recorder.current = rec;
     // eslint-disable-next-line react-hooks/purity -- runs in a click handler, not during render

@@ -62,13 +62,10 @@ describe("creating and seeing tasks", () => {
     await expect(postTaskMessage(w.ctx, w.neha, task.id, { body: "hi" })).rejects.toBeInstanceOf(InvalidInputError);
   });
 
-  it("lets only admins give tasks to someone else", async () => {
-    await expect(
-      createWorkTask(w.ctx, w.amit, {
-        title: "Do my work",
-        assignee_id: w.neha.id,
-      }),
-    ).rejects.toBeInstanceOf(AccessDeniedError);
+  it("lets anyone give a task to anyone on the team", async () => {
+    // Peer to peer: an agent can give a task to another agent.
+    const peer = await createWorkTask(w.ctx, w.amit, { title: "Do my work", assignee_id: w.neha.id });
+    expect(peer).toMatchObject({ kind: "assigned", raised: false, assignee_id: w.neha.id, created_by: w.amit.id });
     const task = await createWorkTask(w.ctx, w.admin, {
       title: "Collect KYC for Acme",
       priority: "P1",
@@ -221,9 +218,9 @@ describe("changing tasks", () => {
     });
     expect(await getTaskThread(w.ctx, w.amit, task.id)).toBeNull();
     expect(await bell(w.neha.id, task.id)).toHaveLength(1);
-    // Agents cannot hand their own tasks on.
+    // Agents can hand their own tasks on, too.
     const mine = await createWorkTask(w.ctx, w.amit, { title: "Mine" });
-    await expect(updateWorkTask(w.ctx, w.amit, mine.id, { assignee_id: w.neha.id })).rejects.toBeInstanceOf(AccessDeniedError);
+    expect(await updateWorkTask(w.ctx, w.amit, mine.id, { assignee_id: w.neha.id })).toMatchObject({ kind: "assigned", raised: false });
     await updateWorkTask(w.ctx, w.amit, mine.id, {
       title: "Mine, renamed",
       due_at: null,
@@ -290,8 +287,9 @@ describe("filters", () => {
         })
       ).map((t) => t.id),
     ).toEqual([overdue.id]);
-    // An agent filtering by someone else's id still only gets their own visible tasks.
-    expect(await listTasks(w.ctx, w.amit, { assignee: w.neha.id })).toEqual([]);
+    // An agent filtering by someone else's id gets only the tasks they gave that person.
+    const forNeha = await listTasks(w.ctx, w.amit, { assignee: w.neha.id });
+    expect(forNeha.every((t) => t.created_by === w.amit.id)).toBe(true);
   });
 });
 

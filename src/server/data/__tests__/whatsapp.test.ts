@@ -166,10 +166,10 @@ describe("WhatsApp messages from the team", () => {
     expect(answer).toMatch(/Created 2 tasks/);
     expect(answer).toMatch(/for Amit Agent/);
 
-    // An agent can't give work to another agent: that draft is refused, the rest is made.
+    // Peer to peer: an agent can give work to another agent too.
     const fromAmit = await handleWhatsAppReply(w.ctx, { from: AMIT, text: "todo: send the GMC quote" }, helpers);
-    expect(fromAmit).toMatch(/Created 1 task/);
-    expect(fromAmit).toMatch(/Not created/);
+    expect(fromAmit).toMatch(/Created 2 tasks/);
+    expect(fromAmit).not.toMatch(/Not created/);
   });
 
   it("answers questions with the person's own facts, and says when AI is off", async () => {

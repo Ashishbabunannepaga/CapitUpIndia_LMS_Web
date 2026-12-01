@@ -36,6 +36,10 @@ test.afterAll(async () => {
   await db?.dispose();
 });
 
+async function shot(page: Page, name: string) {
+  if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/${name}.png`, fullPage: true });
+}
+
 async function signIn(page: Page, user: UserKey) {
   await page.setExtraHTTPHeaders({ "cf-connecting-ip": clientAddress() });
   await page.goto("/login");
@@ -80,7 +84,7 @@ test("an agent raises a task to the admin, who sees it pinned on My Day", async 
   await page.goto("/tasks");
   await page.getByRole("button", { name: "New task" }).click();
   await page.getByLabel("Title").fill("E2E grid insurer wants signed proposal");
-  await page.getByLabel("For / raise to").selectOption({ label: `Raise to ${USERS.admin.name} (admin)` });
+  await page.getByLabel("For", { exact: true }).selectOption({ label: `${USERS.admin.name} (admin)` });
   await page.getByRole("button", { name: "Create task" }).click();
   await expect(page.getByRole("heading", { name: "E2E grid insurer wants signed proposal" })).toBeVisible();
   await expect(page.getByText("Raised", { exact: true })).toBeVisible();
@@ -90,6 +94,40 @@ test("an agent raises a task to the admin, who sees it pinned on My Day", async 
   await admin.goto("/my-day");
   await expect(admin.getByRole("button", { name: /raised to you/ })).toBeVisible();
   await admin.close();
+});
+
+test("an agent gives another agent a repeating task with a scheduled reminder", async ({ page }) => {
+  await signIn(page, "amit");
+  await page.goto("/tasks");
+  await page.getByRole("button", { name: "New task" }).click();
+  await page.getByLabel("Title").fill("E2E grid send the MIS");
+  // Peer to peer: any teammate can be picked.
+  await page.getByLabel("For", { exact: true }).selectOption({ label: USERS.neha.name });
+  await page.getByLabel("Repeats").selectOption("daily");
+  // Phone-alarm day dots: start from Mon to Sat, then drop Saturday and Wednesday.
+  await page.getByRole("button", { name: "Mon to Sat" }).click();
+  await page.getByRole("checkbox", { name: "Saturday" }).click();
+  await page.getByRole("checkbox", { name: "Wednesday" }).click();
+  await page.getByLabel("Time", { exact: true }).fill("23:30");
+  await expect(page.getByText(/Every Mon, Tue, Thu, Fri at 23:30\. First due/)).toBeVisible();
+  await page.getByLabel("Schedule a reminder").check();
+  await page.locator("#task-remind-time").fill("23:00");
+  await page.getByLabel("WhatsApp message").fill("Pull the numbers before lunch");
+  await shot(page, "task-repeat-reminder");
+  await page.getByRole("button", { name: "Create task" }).click();
+  await expect(page.getByRole("heading", { name: "E2E grid send the MIS" })).toBeVisible();
+  await expect(page.getByText("Every Mon, Tue, Thu, Fri")).toBeVisible();
+  await expect(page.getByText("“Pull the numbers before lunch”")).toBeVisible();
+  // The assignment line is history, behind its link.
+  await expect(page.getByText(/assigned this to/)).toHaveCount(0);
+  await page.getByRole("button", { name: /History \(1\)/ }).click();
+  await expect(page.getByText(/assigned this to Neha E2E/)).toBeVisible();
+  await shot(page, "task-history-open");
+  const row = await queryFirst<{ repeat_days: string; remind_message: string }>(
+    db,
+    "select repeat_days, remind_message from work_tasks where title = 'E2E grid send the MIS'",
+  );
+  expect(row).toEqual({ repeat_days: "1,2,4,5", remind_message: "Pull the numbers before lunch" });
 });
 
 test("an agent saves a template and starts a task from it", async ({ page }) => {
