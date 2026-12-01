@@ -125,8 +125,8 @@ export async function postTaskMessageAction(id: number, body: string, via: "text
   return run((s) => tasks.postTaskMessage(s.ctx, s.actor, Number(id), { body: String(body ?? ""), via: via === "voice" ? "voice" : "text" }));
 }
 
-export async function nudgeWorkTaskAction(id: number): Promise<TaskActionResult> {
-  return run((s) => tasks.nudgeWorkTask(s.ctx, s.actor, Number(id)));
+export async function nudgeWorkTaskAction(id: number, note?: string): Promise<TaskActionResult> {
+  return run((s) => tasks.nudgeWorkTask(s.ctx, s.actor, Number(id), new Date(), String(note ?? "")));
 }
 
 export async function deleteWorkTaskAction(id: number): Promise<TaskActionResult> {

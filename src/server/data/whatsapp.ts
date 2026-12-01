@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 
 import type { BusinessType, PolicyProduct } from "@/lib/database.types";
 import { isIsoDate } from "@/lib/dates";
@@ -8,7 +8,7 @@ import { calendarProductLabel } from "@/lib/domain";
 import { toMobileDigits } from "@/lib/mobile";
 import { dueDateToIso } from "@/lib/work-tasks";
 
-import { appSettings, notifications, profiles, whatsappInbound, whatsappLeadDrafts, workTasks } from "../db/schema";
+import { appSettings, notifications, profiles, whatsappInbound, whatsappLeadDrafts, workTaskMessages, workTasks } from "../db/schema";
 import type { WhatsAppSender } from "../whatsapp/client";
 import { assertAdmin, type Actor } from "./actor";
 import { auditInsert } from "./audit";
@@ -21,6 +21,7 @@ import {
   createWorkTask,
   discardTaskVoice,
   MESSAGE_MAX,
+  NEED_UPDATE_PREFIX,
   postTaskMessage,
   setWorkTaskStatus,
   sniffAudio,
@@ -48,7 +49,14 @@ const WINDOW_MS = 60 * 60_000;
 const SNOOZED = "snoozed";
 const SNOOZE_MS = 60 * 60_000;
 /** Bell notifications that also go to WhatsApp (by their title). */
-const ALERT_PREFIXES = ["Due soon:", "Due now:", "Overdue by", "Still not done:", "New task from", "Approval needed", "Renewal step:", "Repeating task:"];
+const ALERT_PREFIXES = ["Due soon:", "Due now:", "Overdue by", "Still not done:", "New task from", "Approval needed", "Renewal step:", "Repeating task:", NEED_UPDATE_PREFIX];
+/** Task chat messages ("Asha replied on: ..."), which also go to WhatsApp so the chat carries on there. */
+const CHAT_PATTERNS = ["% replied on: %", "% sent a voice note on: %"];
+/** A chat message waits this long, so someone who is in the app reads it there instead. */
+const CHAT_DELAY_MS = 60_000;
+/** After a "Need update", the next message the person sends (without swiping) answers it, within this window. */
+const ANSWER_WINDOW_MS = 2 * 60 * 60_000;
+const SWIPE_HINT = "Swipe to reply here.";
 
 /** A 10-digit Indian mobile (+91, 91 or 0 in front is fine), stored with 91 in front for WhatsApp. */
 export function normalizeWhatsAppPhone(input: string): string {
@@ -131,7 +139,16 @@ export async function sendWhatsAppAlerts(ctx: DataContext, send: WhatsAppSender,
         eq(profiles.whatsapp_on, true),
         eq(profiles.is_active, true),
         isNotNull(profiles.whatsapp_phone),
-        or(...ALERT_PREFIXES.map((p) => sql`${notifications.title} like ${`${p}%`}`)),
+        or(
+          ...ALERT_PREFIXES.map((p) => sql`${notifications.title} like ${`${p}%`}`),
+          // Chat messages: only while still unread, and not in the first minute.
+          and(
+            isNotNull(notifications.task_id),
+            isNull(notifications.read_at),
+            lte(notifications.created_at, new Date(at.getTime() - CHAT_DELAY_MS).toISOString()),
+            or(...CHAT_PATTERNS.map((p) => sql`${notifications.title} like ${p}`)),
+          ),
+        ),
       ),
     )
     .orderBy(asc(notifications.created_at), asc(notifications.id))
@@ -157,10 +174,11 @@ export async function sendWhatsAppAlerts(ctx: DataContext, send: WhatsAppSender,
   for (const n of pending) {
     if (!mine.has(n.id)) continue;
     const reminder = n.task_id === null;
+    const chat = !reminder && (n.title.startsWith(NEED_UPDATE_PREFIX) || / (replied|sent a voice note) on: /.test(n.title));
     const result = await send({
       to: n.phone!,
       title: n.title,
-      body: n.body,
+      body: chat ? `${n.body} · ${SWIPE_HINT}` : n.body,
       taskId: n.task_id ?? 0,
       ...(reminder ? { buttons: [`seen:${n.id}`, `later:${n.id}`] as [string, string] } : {}),
     });
@@ -239,6 +257,7 @@ export const WHATSAPP_HELP = [
   "CapitUp LMS on WhatsApp:",
   "- Tap Done or Snooze 1h on a task alert.",
   "- Swipe to reply on an alert to post in that task's chat. Text or a voice note both work.",
+  '- After a "Need update", just send your update (or a voice note): it goes into that task\'s chat.',
   '- Start with "todo:" to add your own task, or a name to give one, like "Sravani: send the GMC quote by Friday".',
   '- Ask anything else, like "what is overdue?" or "my renewals this week".',
   '- Forward or paste a client\'s message, or send a photo or PDF, to get a lead draft. Or start with "lead:".',
@@ -298,7 +317,9 @@ export async function handleWhatsAppReply(ctx: DataContext, reply: WhatsAppReply
   const notice = reply.contextId
     ? await ctx.db.query.notifications.findFirst({ where: and(eq(notifications.whatsapp_msg_id, reply.contextId), eq(notifications.user_id, person.id)) })
     : undefined;
-  const taskId = notice?.task_id ?? null;
+  let taskId = notice?.task_id ?? null;
+  // Not swiped, but right after a "Need update" they haven't answered yet: this is the answer.
+  const answering = !taskId && !reply.payload && !reply.media ? await openUpdateRequest(ctx, person, at) : null;
 
   if (reply.media) return leadFromMedia(ctx, person, reply.media, helpers, at);
 
@@ -319,11 +340,12 @@ export async function handleWhatsAppReply(ctx: DataContext, reply: WhatsAppReply
       text = (await helpers.transcribe(person, voice)).trim();
     } catch (error) {
       // On a task, keep the recording in the chat even without a transcript.
-      if (!taskId) return error instanceof Error && error.message ? error.message : "The voice note couldn't be transcribed.";
+      if (!taskId && !answering) return error instanceof Error && error.message ? error.message : "The voice note couldn't be transcribed.";
       text = "";
     }
   }
   const lower = text.toLowerCase();
+  if (!taskId && answering && !(text && (reply.forwarded || LEAD_WORDS.test(lower) || CREATE_WORDS.test(lower)))) taskId = answering;
 
   if (!voice && (!text || HELP_WORDS.test(lower))) return WHATSAPP_HELP;
 
@@ -350,6 +372,26 @@ export async function handleWhatsAppReply(ctx: DataContext, reply: WhatsAppReply
   } catch (error) {
     return error instanceof Error && error.message ? error.message : "I couldn't answer that just now. Try again, or open the LMS.";
   }
+}
+
+/**
+ * The task of the latest "Need update" sent to this person on WhatsApp in the
+ * last two hours, if it was the last alert they got and they haven't written
+ * in that task's chat since.
+ */
+async function openUpdateRequest(ctx: DataContext, person: Actor, at: Date): Promise<number | null> {
+  const since = new Date(at.getTime() - ANSWER_WINDOW_MS).toISOString();
+  const [last] = await ctx.db
+    .select({ title: notifications.title, task_id: notifications.task_id, whatsapp_at: notifications.whatsapp_at })
+    .from(notifications)
+    .where(and(eq(notifications.user_id, person.id), isNotNull(notifications.whatsapp_msg_id), ne(notifications.whatsapp_msg_id, SNOOZED), gte(notifications.whatsapp_at, since)))
+    .orderBy(desc(notifications.whatsapp_at), desc(notifications.id))
+    .limit(1);
+  if (!last?.task_id || !last.whatsapp_at || !last.title.startsWith(NEED_UPDATE_PREFIX)) return null;
+  const answered = await ctx.db.query.workTaskMessages.findFirst({
+    where: and(eq(workTaskMessages.task_id, last.task_id), eq(workTaskMessages.author_id, person.id), eq(workTaskMessages.kind, "message"), gte(workTaskMessages.created_at, last.whatsapp_at)),
+  });
+  return answered ? null : last.task_id;
 }
 
 async function act(ctx: DataContext, person: Actor, action: "done" | "snooze", taskId: number, at: Date): Promise<string> {

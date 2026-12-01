@@ -74,6 +74,12 @@ acts as that person, under the same rules as the app.
 
 - **Done** or **Snooze** (a button, a word or a voice note) on an alert closes or pauses that task.
 - A swipe-reply to an alert goes into that task's chat. A voice note is kept with its transcript.
+- **Need update** (task screen, giver or admin): the assignee gets a "Need update:" alert with the
+  optional note. Their next message within two hours, swiped or not, goes into that task's chat
+  (unless it starts with "todo:"/"lead:" or they already answered in the app).
+- Chat messages on a task ("Amit replied on: ...") also go to the other person's WhatsApp when they
+  are still unread after a minute, so a swipe-reply keeps the conversation going both ways. Each new
+  message replaces the earlier bell item once that one has gone out on WhatsApp.
 - `todo: ...` or `remind me ...` adds their own task. A teammate's name first (`Sravani: send the GMC quote by Friday`) gives one. Agents can only raise tasks to admins, as in the app.
 - A **forwarded** or pasted client message (long, with a phone number or email, not a question), a **photo** (visiting card, client details) or a **PDF** (quote request, old policy), or text starting `lead:`, becomes a lead draft. The reply has a link to Add lead with every field filled in; nothing is saved until they press Save lead. Drafts open only for the person who made them, for 7 days (table `whatsapp_lead_drafts`). Files must be under 5 MB.
 - Anything else is a question for the Task Grid copilot ("what is overdue?", "my renewals this week"). It answers from their own tasks, renewals and leads only.

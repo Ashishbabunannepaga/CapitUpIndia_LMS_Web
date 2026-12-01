@@ -2,7 +2,7 @@ import { vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 
 import { notifications, workTaskMessages, workTasks } from "../../db/schema";
 import type { WhatsAppAlert } from "../../whatsapp/client";
@@ -20,7 +20,7 @@ import {
   WHATSAPP_HELP,
   type WhatsAppHelpers,
 } from "../whatsapp";
-import { createWorkTask } from "../work-tasks";
+import { createWorkTask, markTaskRead, NEED_UPDATE_PREFIX, nudgeWorkTask, postTaskMessage } from "../work-tasks";
 import { testWorld } from "./helpers";
 
 describe("normalizeWhatsAppPhone", () => {
@@ -246,5 +246,88 @@ describe("WhatsApp messages from the team", () => {
     expect(await handleWhatsAppReply(w.ctx, { from: AMIT, media: { id: "57", kind: "image" } }, {})).toMatch(/isn't switched on/);
     const failing: WhatsAppHelpers = { fetchMedia: async () => new Uint8Array([1]), readLead: async () => { throw new Error("AI is busy."); } };
     expect(await handleWhatsAppReply(w.ctx, { from: AMIT, media: { id: "58", kind: "pdf" } }, failing)).toBe("AI is busy.");
+  });
+});
+
+describe("Need update over WhatsApp", () => {
+  let w: Awaited<ReturnType<typeof testWorld>>;
+  const AMIT = "919876543210";
+  const ADMIN = "919800000001";
+  const sent: WhatsAppAlert[] = [];
+  const send = async (a: WhatsAppAlert) => {
+    sent.push(a);
+    return { ok: true as const, id: `wamid.need.${sent.length}` };
+  };
+  const later = (ms: number) => new Date(Date.now() + ms);
+  beforeAll(async () => {
+    w = await testWorld();
+    await setWhatsApp(w.ctx, w.admin, w.amit.id, "98765 43210", true);
+    await setWhatsApp(w.ctx, w.admin, w.admin.id, "98000 00001", true);
+  });
+  afterAll(() => w.dispose());
+
+  it("asks the assignee on WhatsApp, and their next message (or a swipe) carries the chat both ways", async () => {
+    const task = await createWorkTask(w.ctx, w.admin, { title: "Kaveri GMC renewal", assignee_id: w.amit.id });
+    await sendWhatsAppAlerts(w.ctx, send); // the "New task from" alert
+    sent.length = 0;
+
+    await nudgeWorkTask(w.ctx, w.admin, task.id, new Date(), "Did they share the claims data?");
+    const chat = await w.ctx.db.select().from(workTaskMessages).where(eq(workTaskMessages.task_id, task.id));
+    expect(chat.slice(1).map((m) => [m.kind, m.body])).toEqual([
+      ["system", `${w.admin.full_name} asked for an update.`],
+      ["message", "Did they share the claims data?"],
+    ]);
+
+    expect(await sendWhatsAppAlerts(w.ctx, send)).toBe(1);
+    expect(sent[0]).toMatchObject({ to: AMIT, taskId: task.id, title: `${NEED_UPDATE_PREFIX} Kaveri GMC renewal` });
+    expect(sent[0].body).toMatch(/Did they share the claims data\?.*Swipe to reply/);
+
+    // Amit just types back, without swiping: it lands in the task chat.
+    expect(await handleWhatsAppReply(w.ctx, { from: AMIT, text: "Yes, got it this morning. Quote by Friday." })).toMatch(/Added to the chat on "Kaveri GMC renewal"/);
+    // Only the first answer is taken that way; the next message is a normal one.
+    expect(await handleWhatsAppReply(w.ctx, { from: AMIT, text: "thanks" })).toBe(WHATSAPP_HELP);
+
+    // The admin gets Amit's reply on WhatsApp, after a minute if still unread.
+    expect(await sendWhatsAppAlerts(w.ctx, send)).toBe(0);
+    expect(await sendWhatsAppAlerts(w.ctx, send, later(61_000))).toBe(1);
+    expect(sent[1]).toMatchObject({ to: ADMIN, taskId: task.id, title: `${w.amit.full_name} replied on: Kaveri GMC renewal` });
+    expect(sent[1].body).toMatch(/^Yes, got it this morning/);
+
+    // The admin swipes back; Amit gets that too, even though his earlier alert already went out.
+    expect(await handleWhatsAppReply(w.ctx, { from: ADMIN, text: "Great, send it to me first", contextId: "wamid.need.2" })).toMatch(/Added to the chat/);
+    expect(await sendWhatsAppAlerts(w.ctx, send, later(61_000))).toBe(1);
+    expect(sent[2]).toMatchObject({ to: AMIT, title: `${w.admin.full_name} replied on: Kaveri GMC renewal` });
+
+    const bodies = (await w.ctx.db.select().from(workTaskMessages).where(eq(workTaskMessages.task_id, task.id))).map((m) => [m.author_id, m.body]);
+    expect(bodies.slice(3)).toEqual([
+      [w.amit.id, "Yes, got it this morning. Quote by Friday."],
+      [w.admin.id, "Great, send it to me first"],
+    ]);
+    // Still one unread bell item for Amit on this task.
+    const unread = await w.ctx.db
+      .select()
+      .from(notifications)
+      .where(and(eq(notifications.user_id, w.amit.id), eq(notifications.task_id, task.id), isNull(notifications.read_at)));
+    expect(unread).toHaveLength(1);
+  });
+
+  it("doesn't send a chat message that was read in the app first, and skips the answer routing once answered in the app", async () => {
+    const task = await createWorkTask(w.ctx, w.admin, { title: "Zenith endorsement", assignee_id: w.amit.id });
+    await nudgeWorkTask(w.ctx, w.admin, task.id);
+    await sendWhatsAppAlerts(w.ctx, send);
+    sent.length = 0;
+    await postTaskMessage(w.ctx, w.amit, task.id, { body: "Endorsement raised" });
+    await markTaskRead(w.ctx, w.admin, task.id);
+    expect(await sendWhatsAppAlerts(w.ctx, send, later(61_000))).toBe(0);
+    // Amit already answered in the app, so a WhatsApp message isn't taken as the answer.
+    expect(await handleWhatsAppReply(w.ctx, { from: AMIT, text: "hello again team" })).toBe(WHATSAPP_HELP);
+  });
+
+  it("only the giver's side can ask, at most every 30 minutes, with a short note", async () => {
+    const task = await createWorkTask(w.ctx, w.admin, { title: "Policy copy", assignee_id: w.amit.id });
+    await expect(nudgeWorkTask(w.ctx, w.amit, task.id)).rejects.toThrow(/can't ask/);
+    await expect(nudgeWorkTask(w.ctx, w.admin, task.id, new Date(), "x".repeat(501))).rejects.toThrow(/500/);
+    await nudgeWorkTask(w.ctx, w.admin, task.id);
+    await expect(nudgeWorkTask(w.ctx, w.admin, task.id)).rejects.toThrow(/30 minutes/);
   });
 });
