@@ -27,7 +27,14 @@ import {
   isOneTimeProduct,
 } from "@/lib/domain";
 import { type LeadFilters, searchTerms } from "@/lib/lead-filters";
-import { CYCLE_CLOSING_STATUSES, closesCycle, nextRenewalDate, rolloverForStatusChange } from "@/lib/renewal-rollover";
+import {
+  CYCLE_CLOSING_STATUSES,
+  MISSED_RENEWAL_GRACE_DAYS,
+  OPEN_PIPELINE_STATUSES,
+  closesCycle,
+  nextRenewalDate,
+  rolloverForStatusChange,
+} from "@/lib/renewal-rollover";
 import type { LeadStatus } from "@/lib/database.types";
 import { isOwnCardPath } from "@/lib/visiting-cards";
 
@@ -1148,6 +1155,47 @@ export async function rollAutoRenewals(ctx: DataContext, today: string = todayIn
   }
   await runLeadBatch(ctx, statements);
   return rows.length;
+}
+
+/**
+ * The automatic move of passed renewals to next year (run by the cron as the
+ * system, no actor), so last year's lost or missed renewals show on next
+ * year's calendar without anyone moving them:
+ *   * Closed Lost: as soon as the date passes;
+ *   * still open (Prospect, Quoted, Follow-up): once the date is more than
+ *     MISSED_RENEWAL_GRACE_DAYS past, so the team still sees it overdue first.
+ * The passed due date stays on the calendar as a completed entry ("Closed
+ * Lost: ..." or "Missed renewal: ..."). Closed Won and Closed Awaiting Policy
+ * are left alone: their next date comes from the policy upload, and an
+ * overdue client is a warning to act on. Returns how many moved.
+ */
+export async function rollMissedRenewals(ctx: DataContext, today: string = todayInBusinessTz(), limit = ROLL_FORWARD_BATCH): Promise<number> {
+  const missedBefore = addDays(today, -MISSED_RENEWAL_GRACE_DAYS);
+  const [rows, renewal] = await Promise.all([
+    ctx.db
+      .select()
+      .from(leads)
+      .where(
+        or(
+          and(eq(leads.status, LOST_STATUS), lt(leads.renewal_date, today)),
+          and(inArray(leads.status, [...OPEN_PIPELINE_STATUSES]), lt(leads.renewal_date, missedBefore)),
+        ),
+      )
+      .orderBy(asc(leads.renewal_date), asc(leads.id))
+      .limit(limit),
+    renewalSettings(ctx),
+  ]);
+  const statements: BatchItem<"sqlite">[] = [];
+  let moved = 0;
+  for (const before of rows) {
+    const next = nextRenewalDate(before.renewal_date, today);
+    if (!next) continue;
+    const archiveDue = closedYearTitle(before.status === LOST_STATUS ? "Closed Lost" : "Missed renewal", before, before.client_code);
+    statements.push(...(await leadChangeStatements(ctx, null, before, { renewal_date: next }, { renewal, archiveDue })));
+    moved++;
+  }
+  await runLeadBatch(ctx, statements);
+  return moved;
 }
 
 /** Gives a lead to an active team member, or unassigns it. Admins only. */

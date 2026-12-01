@@ -164,8 +164,9 @@ export function RollForwardBanner({ count }: { count: number }) {
           </p>
           <p className="text-amber-800/80 dark:text-amber-100/80">
             Closed Lost and Auto Renewed leads move to next year&apos;s renewal date so they reappear on next year&apos;s
-            calendar. Each lead keeps its day and month, and the passed date stays on the calendar as done. Closed Won clients
-            move on when next year&apos;s policy is uploaded.
+            calendar. Each lead keeps its day and month, and the passed date stays on the calendar as done. This now happens by
+            itself every hour (100 at a time), along with open leads whose renewal is more than 30 days past; the button just
+            does it now. Closed Won clients move on when next year&apos;s policy is uploaded.
           </p>
           {message ? (
             <p role="status" className={message.ok ? "mt-1 font-medium" : "mt-1 font-medium text-destructive"}>

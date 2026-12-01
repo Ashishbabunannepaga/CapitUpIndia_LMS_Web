@@ -52,3 +52,15 @@ export function rolloverForStatusChange(
   if (nextStatus === lead.status || !closesCycle(nextStatus)) return null;
   return nextRenewalDate(lead.renewal_date, today);
 }
+
+/**
+ * Open leads (still being chased) whose renewal date passed more than this
+ * many days ago missed that renewal: the client renewed elsewhere or not at
+ * all. The nightly roll moves them to next year's date so they are on next
+ * year's calendar without anyone moving them by hand (Ash, 2026-12-01).
+ * Until then they show as overdue, so the team can still try.
+ */
+export const MISSED_RENEWAL_GRACE_DAYS = 30;
+
+/** Statuses of a lead still being worked: a passed renewal date on one of these was missed. */
+export const OPEN_PIPELINE_STATUSES: readonly LeadStatus[] = ["Prospect", "Quoted", "Follow-up"];
