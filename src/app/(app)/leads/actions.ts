@@ -9,13 +9,25 @@ import type { BusinessType, LeadSource, LeadStatus, LeadType, LostReason, Policy
 import { isLeadStatus } from "@/lib/domain";
 import { tidyLeadNotes } from "@/lib/lead-notes";
 import { businessDateTimeToIso, isIsoDate } from "@/lib/dates";
-import { contactSchema, formDataToObject, leadFormSchema, meetingSchema, type LeadFormValues } from "@/lib/lead-schema";
+import {
+  contactSchema,
+  formDataToObject,
+  leadFormSchema,
+  meetingSchema,
+  parseExtraCards,
+  parseGroupChoice,
+  type LeadFormValues,
+  type PolicyCardValues,
+} from "@/lib/lead-schema";
 import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from "@/lib/upload-limits";
 import { attachCardToLead } from "@/server/data/cards";
 import { createTask } from "@/server/data/events";
 import { findSimilarLeads, type SimilarLead } from "@/server/data/duplicates";
+import * as groupData from "@/server/data/company-groups";
 import { isOwnCardPath } from "@/lib/visiting-cards";
 import { isAiConfigured } from "@/lib/ai/client";
+import type { Actor } from "@/server/data/actor";
+import type { DataContext } from "@/server/data/context";
 import { ConflictError } from "@/server/data/errors";
 import * as leadData from "@/server/data/leads";
 import * as transactionData from "@/server/data/transactions";
@@ -117,6 +129,12 @@ export async function createLead(_prev: LeadFormState, formData: FormData): Prom
   if (!values.lead_source) {
     return { error: "Check the highlighted fields.", fieldErrors: { lead_source: "Pick where the lead came from." }, values: raw };
   }
+  const cards = parseExtraCards(raw.extra_cards);
+  if (!cards.ok) return { error: cards.error, values: raw };
+  const group = parseGroupChoice(raw);
+  if (group.kind === "new" && !group.name) {
+    return { error: "Check the highlighted fields.", fieldErrors: { company_group_name: "Enter the group's name, for example the parent company." }, values: raw };
+  }
   // Checked before the lead is saved, so a bad meeting date never leaves a lead without its meeting.
   const meeting = meetingSchema.safeParse(raw);
   if (!meeting.success) {
@@ -135,9 +153,12 @@ export async function createLead(_prev: LeadFormState, formData: FormData): Prom
   }
 
   let id: number;
+  let groupId: number | null = null;
   try {
+    groupId = group.kind === "existing" ? group.id : group.kind === "new" ? await groupData.ensureCompanyGroup(ctx, actor, group.name) : null;
     id = await leadData.createLead(ctx, actor, {
       ...toRow(values),
+      company_group_id: groupId,
       // A scanned card is attached only if this user uploaded it.
       visiting_card_path:
         values.visiting_card_path && isOwnCardPath(values.visiting_card_path, actor.id) ? values.visiting_card_path : null,
@@ -149,6 +170,14 @@ export async function createLead(_prev: LeadFormState, formData: FormData): Prom
   }
 
   let saved = "created";
+  if (groupId !== null && group.kind !== "keep" && group.kind !== "none" && group.main) {
+    try {
+      await groupData.setLeadCompanyGroup(ctx, actor, id, groupId, { main: true });
+    } catch {
+      // The lead is in the group; only the "main company" mark is missing, and the lead page can set it.
+    }
+  }
+  if (!(await addCards(ctx, actor, id, cards.cards))) saved = "created_cards_failed";
   const { meeting_title, meeting_date, meeting_time, meeting_notes } = meeting.data;
   if (meeting_title) {
     try {
@@ -178,6 +207,12 @@ export async function updateLead(leadId: number, _prev: LeadFormState, formData:
   const parsed = parseLeadForm(formData);
   if (!parsed.ok) return parsed.state;
   const { values, raw } = parsed;
+  const cards = parseExtraCards(raw.extra_cards);
+  if (!cards.ok) return { error: cards.error, values: raw };
+  const group = parseGroupChoice(raw);
+  if (group.kind === "new" && !group.name) {
+    return { error: "Check the highlighted fields.", fieldErrors: { company_group_name: "Enter the group's name, for example the parent company." }, values: raw };
+  }
 
   try {
     const current = await leadData.getLead(ctx, actor, leadId);
@@ -210,12 +245,35 @@ export async function updateLead(leadId: number, _prev: LeadFormState, formData:
       },
       { expectedUpdatedAt: expectedVersion(formData) },
     );
+    if (group.kind !== "keep") {
+      const groupId = group.kind === "existing" ? group.id : group.kind === "new" ? await groupData.ensureCompanyGroup(ctx, actor, group.name) : null;
+      const main = group.kind !== "none" && group.main;
+      if (groupId !== current.company_group_id || main) await groupData.setLeadCompanyGroup(ctx, actor, leadId, groupId, { main });
+    }
   } catch (error) {
     return { error: friendlyError(error), values: raw, conflict: error instanceof ConflictError };
   }
 
+  const added = await addCards(ctx, actor, leadId, cards.cards);
   refreshWorkspace();
-  redirect(`/leads/${leadId}?saved=updated`);
+  redirect(`/leads/${leadId}?saved=${added ? (cards.cards.length > 0 ? "updated_cards" : "updated") : "updated_cards_failed"}`);
+}
+
+/** Adds the form's extra policy cards to the lead's company. False when one could not be saved. */
+async function addCards(ctx: DataContext, actor: Actor, leadId: number, cards: PolicyCardValues[]): Promise<boolean> {
+  for (const card of cards) {
+    try {
+      await leadData.addPolicyCard(ctx, actor, leadId, {
+        ...card,
+        type: card.type as LeadType,
+        policy_product: card.policy_product as PolicyProduct,
+        status: card.status as LeadStatus,
+      });
+    } catch {
+      return false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -419,6 +477,7 @@ export async function setLeadTags(leadId: number, tags: string[]): Promise<Actio
 
 export type QuickLeadSetup = {
   agents: { id: string; full_name: string }[];
+  groups: groupData.CompanyGroupChoice[];
   currentUserId: string;
   isAdmin: boolean;
   aiConfigured: boolean;
@@ -430,11 +489,34 @@ export async function quickLeadSetup(): Promise<QuickLeadSetup | null> {
   if (!session) return null;
   const { ctx, actor } = session;
   const admin = isAdmin(actor);
-  const team = admin ? await listTeam(ctx, actor) : [];
+  const [team, groups] = await Promise.all([admin ? listTeam(ctx, actor) : [], groupData.listCompanyGroups(ctx, actor)]);
   return {
     agents: team.filter((m) => m.is_active).map(({ id, full_name }) => ({ id, full_name })),
+    groups,
     currentUserId: actor.id,
     isAdmin: admin,
     aiConfigured: isAiConfigured(),
   };
+}
+
+/** Makes another lead of the same company a policy card of this one (one company, several policies). */
+export async function linkAsPolicyCard(leadId: number, otherLeadId: number): Promise<ActionResult> {
+  const result = await run(({ ctx, actor }) => leadData.linkPolicyCards(ctx, actor, Number(leadId), Number(otherLeadId)));
+  return result.ok ? { ok: true, message: "Linked: both are now policy cards of one company." } : result;
+}
+
+/** Puts the lead's company into a group of sister companies (existing id or a new name), or takes it out. */
+export async function setCompanyGroup(leadId: number, choice: { groupId?: number | null; newName?: string; main?: boolean }): Promise<ActionResult> {
+  return run(async ({ ctx, actor }) => {
+    const groupId = choice.newName ? await groupData.ensureCompanyGroup(ctx, actor, choice.newName) : (choice.groupId ?? null);
+    await groupData.setLeadCompanyGroup(ctx, actor, Number(leadId), groupId, { main: Boolean(choice.main) && groupId !== null });
+  });
+}
+
+export async function renameCompanyGroup(groupId: number, name: string): Promise<ActionResult> {
+  return run(({ ctx, actor }) => groupData.renameCompanyGroup(ctx, actor, Number(groupId), name));
+}
+
+export async function deleteCompanyGroup(groupId: number): Promise<ActionResult> {
+  return run(({ ctx, actor }) => groupData.deleteCompanyGroup(ctx, actor, Number(groupId)));
 }

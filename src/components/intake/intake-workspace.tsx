@@ -15,6 +15,10 @@ export type IntakeMode = "ai" | "manual";
 
 type Props = {
   agents: { id: string; full_name: string }[];
+  /** Groups of sister companies to pick from on the form. */
+  groups?: { id: number; name: string; companies: number }[];
+  /** Starts the form inside this group (/leads/new?group=ID, "Add a sister company"). */
+  groupId?: number | null;
   currentUserId: string;
   isAdmin: boolean;
   aiConfigured: boolean;
@@ -182,7 +186,18 @@ function WebcamCapture({ onCapture, onClose }: { onCapture: (blob: Blob) => void
 // Workspace
 // ---------------------------------------------------------------------------
 
-export function IntakeWorkspace({ agents, currentUserId, isAdmin, aiConfigured, initialMode = "ai", fromWhatsApp, onCancel }: Props) {
+export function IntakeWorkspace({
+  agents,
+  groups = [],
+  groupId = null,
+  currentUserId,
+  isAdmin,
+  aiConfigured,
+  initialMode = "ai",
+  fromWhatsApp,
+  onCancel,
+}: Props) {
+  const groupPrefill = groupId ? { company_group_id: String(groupId) } : undefined;
   const [mode, setMode] = useState<IntakeMode>(initialMode);
   const [notes, setNotes] = useState("");
   const [result, setResult] = useState<Extracted | null>(
@@ -263,7 +278,7 @@ export function IntakeWorkspace({ agents, currentUserId, isAdmin, aiConfigured, 
           <ModeSwitch mode={mode} onChange={setMode} />
           <p className="text-sm text-muted-foreground">Fill in the details yourself. Existing companies are flagged as you type.</p>
         </div>
-        <LeadForm mode="create" agents={agents} currentUserId={currentUserId} isAdmin={isAdmin} onCancel={onCancel} />
+        <LeadForm mode="create" agents={agents} groups={groups} prefill={groupPrefill} currentUserId={currentUserId} isAdmin={isAdmin} onCancel={onCancel} />
       </div>
     );
   }
@@ -444,9 +459,10 @@ export function IntakeWorkspace({ agents, currentUserId, isAdmin, aiConfigured, 
               key={version}
               mode="create"
               agents={agents}
+              groups={groups}
               currentUserId={currentUserId}
               isAdmin={isAdmin}
-              prefill={prefill}
+              prefill={prefill ? { ...groupPrefill, ...prefill } : groupPrefill}
               onCancel={onCancel}
               card={result.cardPath && result.previewUrl ? { path: result.cardPath, previewUrl: result.previewUrl } : undefined}
             />

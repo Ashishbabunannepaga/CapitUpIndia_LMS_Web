@@ -6,6 +6,7 @@ import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 
 import {
   auditLogs,
+  companyGroups,
   deletedLeads,
   events,
   leadContactLogs,
@@ -157,9 +158,14 @@ export async function restoreDeletedLead(ctx: DataContext, actor: Actor, leadId:
   const team = await ctx.db.select({ id: profiles.id, is_active: profiles.is_active }).from(profiles);
   const active = new Set(team.filter((p) => p.is_active).map((p) => p.id));
   const owner = snapshot.lead.assigned_agent_id && active.has(snapshot.lead.assigned_agent_id) ? snapshot.lead.assigned_agent_id : null;
-  const dup = await duplicateState(ctx, snapshot.lead.client_name, leadId);
+  const dup = await duplicateState(ctx, snapshot.lead.client_name, leadId, snapshot.lead.account_id ?? null);
+  // Its group of sister companies may have been removed while it was in the bin.
+  const groupId = snapshot.lead.company_group_id
+    ? ((await ctx.db.query.companyGroups.findFirst({ columns: { id: true }, where: eq(companyGroups.id, snapshot.lead.company_group_id) }))?.id ?? null)
+    : null;
   const lead = {
     ...snapshot.lead,
+    company_group_id: groupId,
     assigned_agent_id: owner,
     assigned_at: owner ? snapshot.lead.assigned_at : null,
     ...dup,

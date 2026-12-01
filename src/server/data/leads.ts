@@ -10,6 +10,7 @@ import { addDays, addYears, formatDate, isIsoDate, todayInBusinessTz } from "@/l
 import {
   ACTIVE_CLIENT_STATUSES,
   CLOSED_OUTCOME_STATUSES,
+  COMPANY_FIELDS,
   CLOSED_STATUSES,
   NO_OVERDUE_STATUSES,
   DEFAULT_POC_DESIGNATION,
@@ -33,6 +34,7 @@ import { isOwnCardPath } from "@/lib/visiting-cards";
 import {
   appSettings,
   changeVersion,
+  companyGroups,
   events,
   leadContactLogs,
   leadNoteReads,
@@ -70,7 +72,15 @@ export type LeadEvent = typeof events.$inferSelect;
 export type LeadContactLog = typeof leadContactLogs.$inferSelect;
 export type LeadTag = (typeof leadTags.$inferSelect)["tag"];
 /** A lead as the leads screens list it: with its owner's name, tags and whether it has gone stale. */
-export type ListedLead = LeadWithAgent & { tags: LeadTag[]; is_stale: boolean; last_activity_at: string };
+export type ListedLead = LeadWithAgent & {
+  tags: LeadTag[];
+  is_stale: boolean;
+  last_activity_at: string;
+  /** Policy cards the company has (1 for a single policy). */
+  card_count: number;
+  /** Its group of sister companies, if any. */
+  group_name: string | null;
+};
 
 /** At most this many leads in one bulk reassignment or export. */
 export const BULK_LIMIT = 200;
@@ -112,6 +122,8 @@ export type LeadFields = {
 export type NewLead = Partial<LeadFields> & {
   client_name: string;
   assigned_agent_id?: string | null;
+  /** The group of sister companies it belongs to (company_groups). */
+  company_group_id?: number | null;
   visiting_card_path?: string | null;
   /** Set only by the office hand-over (admins): the capitupindia.com call request it came from. */
   office_lead_id?: string | null;
@@ -307,6 +319,16 @@ async function assertAssignable(ctx: DataContext, agentId: string | null) {
   if (!agent?.is_active) throw new InvalidInputError("Pick an active team member.");
 }
 
+/** The group id if that group of sister companies exists (null for none). */
+async function assertCompanyGroup(ctx: DataContext, groupId: number | null | undefined): Promise<number | null> {
+  if (groupId == null) return null;
+  const group = Number.isInteger(groupId)
+    ? await ctx.db.query.companyGroups.findFirst({ columns: { id: true }, where: eq(companyGroups.id, groupId) })
+    : null;
+  if (!group) throw new InvalidInputError("That group of companies no longer exists. Pick another.");
+  return group.id;
+}
+
 function assertCardPath(actor: Actor, path: string | null | undefined) {
   if (!path) return;
   if (!/^[0-9a-f-]{36}\/[0-9a-f-]{36}\.(jpg|png|webp)$/.test(path) || (!isAdmin(actor) && !isOwnCardPath(path, actor.id))) {
@@ -458,6 +480,7 @@ function filterConditions(actor: Actor, filters: LeadFilters, today: string): SQ
   if (filters.agent === "unassigned") conditions.push(isNull(leads.assigned_agent_id));
   else if (filters.agent) conditions.push(eq(leads.assigned_agent_id, filters.agent));
   if (filters.duplicates) conditions.push(eq(leads.is_duplicate, true));
+  if (filters.group) conditions.push(eq(leads.company_group_id, filters.group));
   if (filters.stale) conditions.push(isStale);
   if (filters.tag) {
     conditions.push(sql`exists (select 1 from ${leadTags} t where t.lead_id = ${leads.id} and t.tag = ${filters.tag})`);
@@ -506,6 +529,8 @@ export async function listLeads(
     tag_list: sql<string | null>`(select group_concat(t.tag, '|') from ${leadTags} t where t.lead_id = ${leads.id})`,
     is_stale: sql<number>`${isStale}`,
     last_activity_at: lastActivityAt,
+    card_count: sql<number>`case when ${leads.account_id} is null then 1 else (select count(*) from leads c where c.account_id = leads.account_id) end`,
+    group_name: sql<string | null>`(select g.name from company_groups g where g.id = leads.company_group_id)`,
   };
   const order = {
     name: [asc(leads.client_name_normalized), asc(leads.id)],
@@ -558,8 +583,9 @@ export async function listLeads(
     kept = rows.slice(0, LEAD_PAGE_SIZE);
     truncated = rows.length > LEAD_PAGE_SIZE;
   }
-  const shaped = kept.map(({ tag_list, is_stale, ...lead }) => ({
+  const shaped = kept.map(({ tag_list, is_stale, card_count, ...lead }) => ({
     ...lead,
+    card_count: Number(card_count),
     tags: (tag_list ? tag_list.split("|") : []).filter(isLeadTag),
     is_stale: Boolean(is_stale),
   }));
@@ -631,7 +657,13 @@ export async function listDuplicateGroups(ctx: DataContext, actor: Actor): Promi
 // --- Writes ----------------------------------------------------------------
 
 /** Creates a lead. Agents own what they create; admins pick an owner or none. Returns the new id. */
-export async function createLead(ctx: DataContext, actor: Actor, input: NewLead): Promise<number> {
+export async function createLead(
+  ctx: DataContext,
+  actor: Actor,
+  input: NewLead,
+  /** Set only by addPolicyCard: the company (leads.account_id) the new card belongs to. */
+  internal: { accountId?: number } = {},
+): Promise<number> {
   const fields = tidy(pickFields(input));
   if (!fields.client_name) throw new InvalidInputError("Enter the client or company name.");
   // Created straight into Closed Lost (an import, say) without a reason.
@@ -656,7 +688,9 @@ export async function createLead(ctx: DataContext, actor: Actor, input: NewLead)
   assertStatusAllowed(actor, { business_type: fields.business_type ?? "Corporate", policy_product: product }, status, null);
   if (isOneTimeProduct(product)) fields.renewal_date = null;
 
-  const [dup, renewal] = await Promise.all([duplicateState(ctx, fields.client_name), renewalSettings(ctx)]);
+  const groupId = await assertCompanyGroup(ctx, input.company_group_id);
+  const accountId = internal.accountId ?? null;
+  const [dup, renewal] = await Promise.all([duplicateState(ctx, fields.client_name, null, accountId), renewalSettings(ctx)]);
   const stamp = now();
   const today = todayInBusinessTz();
   // A lead entered as a client (an admin, or retail term life on Auto Renewed) gets its client code now.
@@ -670,6 +704,8 @@ export async function createLead(ctx: DataContext, actor: Actor, input: NewLead)
     visiting_card_path: input.visiting_card_path ?? null,
     office_lead_id: input.office_lead_id ?? null,
     app_user_id: input.app_user_id ?? null,
+    account_id: accountId,
+    company_group_id: groupId,
     created_by: actor.id,
     created_at: stamp,
     updated_at: stamp,
@@ -713,6 +749,11 @@ export async function createLead(ctx: DataContext, actor: Actor, input: NewLead)
 /** Applies a change to a lead with everything that follows from it, in one batch. */
 async function writeLead(ctx: DataContext, actor: Actor, before: Lead, patch: Partial<Lead>, opts: LeadChangeOptions = {}): Promise<void> {
   await runLeadBatch(ctx, await leadChangeStatements(ctx, actor, before, patch, opts));
+}
+
+/** Like writeLead, and copies company details (name, POCs, owner) to the company's other policy cards. */
+async function writeCompanyLead(ctx: DataContext, actor: Actor, before: Lead, patch: Partial<Lead>): Promise<void> {
+  await runLeadBatch(ctx, [...(await leadChangeStatements(ctx, actor, before, patch)), ...(await companyChangeStatements(ctx, actor, before, patch))]);
 }
 
 /**
@@ -805,7 +846,7 @@ export async function leadChangeStatements(
   if (after.assigned_agent_id !== before.assigned_agent_id) after.assigned_at = after.assigned_agent_id ? stamp : null;
   after.client_name_normalized = normalizeCompanyName(after.client_name);
   if (after.client_name_normalized !== before.client_name_normalized) {
-    Object.assign(after, await duplicateState(ctx, after.client_name, before.id), {
+    Object.assign(after, await duplicateState(ctx, after.client_name, before.id, after.account_id), {
       duplicate_resolved_at: null,
       duplicate_resolved_by: null,
     });
@@ -942,7 +983,38 @@ export async function updateLead(
   }
   const cycle = await becomeClient(ctx, actor, before, patch);
   if (cycle && archiveDue) archiveDue = closedYearTitle("Auto-renewed", merged, patch.client_code);
-  await writeLead(ctx, actor, before, patch, { archiveDue, cycle });
+  await runLeadBatch(ctx, [
+    ...(await leadChangeStatements(ctx, actor, before, patch, { archiveDue, cycle })),
+    ...(await companyChangeStatements(ctx, actor, before, patch)),
+  ]);
+}
+
+/**
+ * The statements that copy a change to the company's details (name, POCs,
+ * corporate or retail, owner) to its other policy cards, so the company
+ * reads the same on every card. Only cards the caller may edit change.
+ */
+async function companyChangeStatements(ctx: DataContext, actor: Actor, before: Lead, patch: Partial<Lead>): Promise<BatchItem<"sqlite">[]> {
+  if (before.account_id === null) return [];
+  const keys = [...COMPANY_FIELDS, "assigned_agent_id"] as const;
+  const changes = keys.filter((key) => patch[key] !== undefined && patch[key] !== before[key]);
+  if (changes.length === 0) return [];
+  const siblings = await ctx.db
+    .select()
+    .from(leads)
+    .where(and(eq(leads.account_id, before.account_id), ne(leads.id, before.id), scope(actor)));
+  const statements: BatchItem<"sqlite">[] = [];
+  for (const sibling of siblings) {
+    const change: Partial<Lead> = {};
+    for (const key of changes) {
+      if (sibling[key] !== patch[key]) (change as Record<string, unknown>)[key] = patch[key];
+    }
+    // Retail term life on Auto Renewed cannot become Corporate; that card keeps its type.
+    if (change.business_type && sibling.status === "Auto Renewed" && !canAutoRenew({ ...sibling, ...change })) delete change.business_type;
+    // One bell message for the owner is enough (the edited card sends it).
+    statements.push(...(await leadChangeStatements(ctx, actor, sibling, change, { notifyOwner: false })));
+  }
+  return statements;
 }
 
 /**
@@ -1082,7 +1154,10 @@ export async function rollAutoRenewals(ctx: DataContext, today: string = todayIn
 export async function assignLead(ctx: DataContext, actor: Actor, id: number, agentId: string | null): Promise<void> {
   assertAdmin(actor);
   await assertAssignable(ctx, agentId);
-  await writeLead(ctx, actor, await findVisible(ctx, actor, id), { assigned_agent_id: agentId });
+  // The company's other policy cards go with it, so one agent works the account.
+  const before = await findVisible(ctx, actor, id);
+  const patch = { assigned_agent_id: agentId };
+  await runLeadBatch(ctx, [...(await leadChangeStatements(ctx, actor, before, patch)), ...(await companyChangeStatements(ctx, actor, before, patch))]);
 }
 
 /**
@@ -1360,11 +1435,11 @@ export async function addLeadContact(
     return "existing";
   }
   if (isBlankPoc(lead.poc_name, lead.poc_contact_number, lead.poc_email_id)) {
-    await writeLead(ctx, actor, lead, { poc_name: name, poc_designation: designation, poc_contact_number: phone, poc_email_id: email });
+    await writeCompanyLead(ctx, actor, lead, { poc_name: name, poc_designation: designation, poc_contact_number: phone, poc_email_id: email });
     return "poc1";
   }
   if (isBlankPoc(lead.poc2_name, lead.poc2_contact_number, lead.poc2_email_id)) {
-    await writeLead(ctx, actor, lead, { poc2_name: name, poc2_designation: designation, poc2_contact_number: phone, poc2_email_id: email });
+    await writeCompanyLead(ctx, actor, lead, { poc2_name: name, poc2_designation: designation, poc2_contact_number: phone, poc2_email_id: email });
     return "poc2";
   }
   const reach = [phone, email].filter(Boolean).join(", ");
@@ -1537,3 +1612,147 @@ export async function markLeadNotesRead(ctx: DataContext, actor: Actor, leadId: 
 }
 
 
+
+// --- Policy cards of one company ---------------------------------------------
+//
+// A company can hold several policies with us (GMC, GPA, WC...). Each policy is
+// a card: a lead row with its own product, renewal date, status, reminders and
+// policy history, and every card of the company shares leads.account_id. The
+// company's details (name, POCs, owner, corporate or retail) are kept the same
+// on all its cards (companyChangeStatements), and its cards never flag each
+// other as duplicates.
+
+/** What one new policy card can be given; the company's details come from the card it is added to. */
+export type PolicyCardInput = Partial<
+  Pick<
+    LeadFields,
+    | "type"
+    | "policy_product"
+    | "sub_product_name"
+    | "renewal_date"
+    | "status"
+    | "premium_inr"
+    | "insurer_name"
+    | "policy_number"
+    | "relationship_manager"
+    | "lost_reason"
+    | "lost_reason_detail"
+  >
+>;
+
+export type PolicyCard = {
+  id: number;
+  policy_product: Lead["policy_product"];
+  sub_product_name: string;
+  type: Lead["type"];
+  status: Lead["status"];
+  renewal_date: string | null;
+  premium_inr: number | null;
+  client_code: string | null;
+  assigned_agent_name: string;
+  /** False when the card belongs to someone else: only its product and owner are shown. */
+  visible: boolean;
+};
+
+/** All policy cards of the lead's company, the lead's own included, oldest first. */
+export async function listPolicyCards(ctx: DataContext, actor: Actor, leadId: number): Promise<PolicyCard[]> {
+  const lead = await findVisible(ctx, actor, leadId);
+  const rows =
+    lead.account_id === null
+      ? [lead]
+      : await ctx.db.select().from(leads).where(eq(leads.account_id, lead.account_id)).orderBy(asc(leads.id));
+  const team = await teamNames(ctx);
+  return rows.map((row) => {
+    const visible = isAdmin(actor) || row.assigned_agent_id === actor.id;
+    return {
+      id: row.id,
+      policy_product: row.policy_product,
+      sub_product_name: row.sub_product_name,
+      type: row.type,
+      status: visible ? row.status : "Prospect",
+      renewal_date: visible ? row.renewal_date : null,
+      premium_inr: visible ? row.premium_inr : null,
+      client_code: visible ? row.client_code : null,
+      assigned_agent_name: row.assigned_agent_id ? (team.get(row.assigned_agent_id) ?? "Unassigned") : "Unassigned",
+      visible,
+    };
+  });
+}
+
+/**
+ * Adds a policy card to the company of `leadId`: a new lead with the
+ * company's name, POCs, owner, source and group, and the card's own policy
+ * details. Returns the new card's id.
+ */
+export async function addPolicyCard(ctx: DataContext, actor: Actor, leadId: number, card: PolicyCardInput): Promise<number> {
+  let source = await findVisible(ctx, actor, leadId);
+  if (source.account_id === null) {
+    // The company's first card becomes the account every later card points at.
+    await writeLead(ctx, actor, source, { account_id: source.id });
+    source = await findVisible(ctx, actor, leadId);
+  }
+  const accountId = source.account_id ?? source.id;
+  const company: NewLead = {
+    client_name: source.client_name,
+    business_type: source.business_type,
+    address: source.address,
+    poc_name: source.poc_name,
+    poc_designation: source.poc_designation,
+    poc_contact_number: source.poc_contact_number,
+    poc_email_id: source.poc_email_id,
+    poc2_name: source.poc2_name,
+    poc2_designation: source.poc2_designation,
+    poc2_contact_number: source.poc2_contact_number,
+    poc2_email_id: source.poc2_email_id,
+    lead_source: source.lead_source,
+    company_group_id: source.company_group_id,
+    assigned_agent_id: source.assigned_agent_id,
+    // The owner already heard about the company; one more card is no news.
+    notifyOwner: false,
+  };
+  return createLead(ctx, actor, { ...company, ...card }, { accountId });
+}
+
+/**
+ * Makes `otherId` (and any cards already with it) policy cards of the same
+ * company as `leadId`: for leads that were entered separately, one per
+ * product. They take this lead's company name and group, and stop being
+ * flagged as duplicates of each other. Agents can link only their own leads.
+ */
+export async function linkPolicyCards(ctx: DataContext, actor: Actor, leadId: number, otherId: number): Promise<void> {
+  if (leadId === otherId) throw new InvalidInputError("Pick another lead to link.");
+  const [lead, other] = [await findVisible(ctx, actor, leadId), await findVisible(ctx, actor, otherId)];
+  const accountId = lead.account_id ?? lead.id;
+  if (other.account_id !== null && other.account_id === accountId) return;
+  const moving = other.account_id === null ? [other] : await ctx.db.select().from(leads).where(eq(leads.account_id, other.account_id));
+  if (!isAdmin(actor) && moving.some((row) => row.assigned_agent_id !== actor.id)) {
+    throw new AccessDeniedError("Some cards of that company belong to someone else. Ask your admin to link them.");
+  }
+  const statements: BatchItem<"sqlite">[] = [];
+  if (lead.account_id === null) statements.push(...(await leadChangeStatements(ctx, actor, lead, { account_id: accountId })));
+  for (const row of moving) {
+    statements.push(
+      ...(await leadChangeStatements(
+        ctx,
+        actor,
+        row,
+        { account_id: accountId, client_name: lead.client_name, company_group_id: lead.company_group_id },
+        { notifyOwner: false },
+      )),
+    );
+  }
+  await runLeadBatch(ctx, statements);
+  await refreshDuplicateFlags(ctx, actor, accountId);
+}
+
+/** Recomputes the duplicate flag of every card of one company (after cards joined it). */
+async function refreshDuplicateFlags(ctx: DataContext, actor: Actor, accountId: number): Promise<void> {
+  const cards = await ctx.db.select().from(leads).where(eq(leads.account_id, accountId));
+  const statements: BatchItem<"sqlite">[] = [];
+  for (const card of cards) {
+    const dup = await duplicateState(ctx, card.client_name, card.id, accountId);
+    if (dup.is_duplicate === card.is_duplicate && dup.duplicate_label === card.duplicate_label) continue;
+    statements.push(...(await leadChangeStatements(ctx, actor, card, dup, { notifyOwner: false })));
+  }
+  await runLeadBatch(ctx, statements);
+}

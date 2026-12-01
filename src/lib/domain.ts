@@ -62,6 +62,65 @@ export function needsRenewalDate(type: string, product?: string | null): boolean
 
 export const BUSINESS_TYPES: readonly BusinessType[] = ["Corporate", "Retail"];
 
+/**
+ * The covers a corporate policy card can be (stored in sub_product_name), each
+ * with the product it files under. Picking one fills the product when it is
+ * still "Not Specified". Retail cards keep a free-text sub-product.
+ */
+export const CORPORATE_COVERS: readonly { code: string; label: string; product: PolicyProduct }[] = [
+  { code: "GMC", label: "GMC · Group Mediclaim", product: "Health" },
+  { code: "GPA", label: "GPA · Group Personal Accident", product: "Health" },
+  { code: "GTL", label: "GTL · Group Term Life", product: "Life" },
+  { code: "WC", label: "WC · Workmen's Compensation", product: "Liability" },
+  { code: "CGL", label: "CGL · Public / General Liability", product: "Liability" },
+  { code: "D&O", label: "D&O · Directors and Officers", product: "Liability" },
+  { code: "PI", label: "PI · Professional Indemnity", product: "Liability" },
+  { code: "Cyber", label: "Cyber Liability", product: "Liability" },
+  { code: "Fire", label: "Fire / Property (SFSP)", product: "Fire or Property" },
+  { code: "Burglary", label: "Burglary", product: "Fire or Property" },
+  { code: "CAR/EAR", label: "CAR / EAR · Engineering", product: "Fire or Property" },
+  { code: "Marine", label: "Marine Cargo / Transit", product: "Marine" },
+  { code: "Motor Fleet", label: "Motor Fleet", product: "Motor" },
+  { code: "Trade Credit", label: "Trade Credit", product: "Credit" },
+];
+
+/** The product a corporate cover files under, or null for a cover not in the list. */
+export function coverProduct(code: string | null | undefined): PolicyProduct | null {
+  const value = (code ?? "").trim().toLowerCase();
+  return CORPORATE_COVERS.find((c) => c.code.toLowerCase() === value)?.product ?? null;
+}
+
+/** The fields one policy card of a company has; the rest of a lead (name, POCs, owner...) is the company's, shared by its cards. */
+export const POLICY_CARD_FIELDS = [
+  "type",
+  "policy_product",
+  "sub_product_name",
+  "renewal_date",
+  "status",
+  "premium_inr",
+  "insurer_name",
+  "policy_number",
+  "relationship_manager",
+] as const;
+
+/** Company fields an edit copies to the company's other policy cards. */
+export const COMPANY_FIELDS = [
+  "client_name",
+  "business_type",
+  "address",
+  "poc_name",
+  "poc_designation",
+  "poc_contact_number",
+  "poc_email_id",
+  "poc2_name",
+  "poc2_designation",
+  "poc2_contact_number",
+  "poc2_email_id",
+] as const;
+
+/** Most policy cards one company can be given in one save. */
+export const MAX_NEW_CARDS = 8;
+
 /** Designation used when the source does not state one explicitly. */
 export const DEFAULT_POC_DESIGNATION = "poc";
 

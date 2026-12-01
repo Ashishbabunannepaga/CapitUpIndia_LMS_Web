@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, asc, eq, inArray, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import type { AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 
 import { normalizeCompanyName } from "@/lib/company-name";
@@ -254,17 +254,28 @@ async function findSimilarNames(
     .slice(0, limit);
 }
 
-/** Exact-name duplicate flag and label for a lead with this name. */
+/**
+ * Exact-name duplicate flag and label for a lead with this name. The other
+ * policy cards of the same company (`accountId`, see leads.account_id) are
+ * the same client, never a duplicate of it.
+ */
 export async function duplicateState(
   ctx: DataContext,
   clientName: string,
   excludeId: number | null = null,
+  accountId: number | null = null,
 ): Promise<{ is_duplicate: boolean; duplicate_label: string }> {
   const rows = await ctx.db
     .selectDistinct({ name: profiles.full_name })
     .from(leads)
     .leftJoin(profiles, eq(profiles.id, leads.assigned_agent_id))
-    .where(and(eq(leads.client_name_normalized, normalizeCompanyName(clientName)), ne(leads.id, excludeId ?? -1)));
+    .where(
+      and(
+        eq(leads.client_name_normalized, normalizeCompanyName(clientName)),
+        ne(leads.id, excludeId ?? -1),
+        accountId === null ? undefined : or(isNull(leads.account_id), ne(leads.account_id, accountId)),
+      ),
+    );
   if (rows.length === 0) return { is_duplicate: false, duplicate_label: "" };
   const names = [...new Set(rows.map((r) => r.name ?? "Unassigned"))].sort();
   return { is_duplicate: true, duplicate_label: `Duplicate: Already being processed by agent(s) [${names.join(", ")}]` };

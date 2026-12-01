@@ -2,7 +2,7 @@
 
 import { useActionState, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, ExternalLink, Loader2, UserPlus } from "lucide-react";
+import { AlertTriangle, ExternalLink, Layers, Loader2, Plus, Trash2, UserPlus } from "lucide-react";
 
 import {
   checkDuplicates,
@@ -23,6 +23,9 @@ import { DictateButton } from "@/components/ui/dictate";
 import type { Lead } from "@/lib/database.types";
 import {
   BUSINESS_TYPES,
+  CORPORATE_COVERS,
+  MAX_NEW_CARDS,
+  coverProduct,
   LEAD_SOURCES,
   LEAD_TYPES,
   LOST_REASONS,
@@ -38,6 +41,45 @@ import { safeAction } from "@/lib/safe-action";
 import { cn } from "@/lib/utils";
 
 type Agent = { id: string; full_name: string };
+type GroupChoice = { id: number; name: string; companies: number };
+/** Another policy card of the same company, shown on the edit form. */
+type SiblingCard = { id: number; policy_product: string; sub_product_name: string; status: string; renewal_date: string | null; visible: boolean };
+
+/** One more policy card typed on the form (sent as JSON in extra_cards). */
+type CardDraft = {
+  type: string;
+  policy_product: string;
+  sub_product_name: string;
+  renewal_date: string;
+  status: string;
+  premium_inr: string;
+  insurer_name: string;
+  policy_number: string;
+  relationship_manager: string;
+};
+
+const CARD_STATUSES = ["Prospect", "Quoted", "Follow-up", "Closed Awaiting Policy"] as const;
+
+const BLANK_CARD: CardDraft = {
+  type: "New",
+  policy_product: "Not Specified",
+  sub_product_name: "",
+  renewal_date: "",
+  status: "Prospect",
+  premium_inr: "",
+  insurer_name: "",
+  policy_number: "",
+  relationship_manager: "",
+};
+
+function parseDrafts(json: string | undefined): CardDraft[] {
+  try {
+    const raw = JSON.parse(json || "[]");
+    return Array.isArray(raw) ? raw.slice(0, MAX_NEW_CARDS).map((c) => ({ ...BLANK_CARD, ...c })) : [];
+  } catch {
+    return [];
+  }
+}
 
 type Props = {
   mode: "create" | "edit";
@@ -52,6 +94,12 @@ type Props = {
   card?: { path: string; previewUrl: string };
   /** Replaces the Cancel link (the quick-capture window closes instead). */
   onCancel?: () => void;
+  /** Groups of sister companies to pick from. */
+  groups?: GroupChoice[];
+  /** Edit form: the company's other policy cards. */
+  siblings?: SiblingCard[];
+  /** Edit form: open with one new policy card ready to fill. */
+  startWithNewCard?: boolean;
 };
 
 const EMPTY: Record<string, string> = {
@@ -81,6 +129,8 @@ const EMPTY: Record<string, string> = {
   policy_number: "",
   assigned_agent_id: "",
   visiting_card_path: "",
+  company_group_id: "",
+  company_group_name: "",
 };
 
 function initialValues(lead?: Lead, prefill?: Partial<Record<string, string>>): Record<string, string> {
@@ -137,6 +187,157 @@ function Section({ title, description, children }: { title: string; description?
         {description ? <p className="text-sm text-muted-foreground">{description}</p> : null}
       </div>
       {children}
+    </section>
+  );
+}
+
+/**
+ * The sub-product. For a corporate policy it is the cover (GMC, GPA, WC...),
+ * picked from a list (or typed under "Other"); picking one files the card
+ * under its product when no product is chosen yet. Retail keeps free text.
+ */
+function SubProductField({
+  id,
+  name,
+  corporate,
+  value,
+  onChange,
+  error,
+}: {
+  id: string;
+  name?: string;
+  corporate: boolean;
+  value: string;
+  onChange: (value: string, product: string | null) => void;
+  error?: string;
+}) {
+  const known = CORPORATE_COVERS.some((c) => c.code === value);
+  const [other, setOther] = useState(!known && value !== "");
+  return (
+    <Field label={corporate ? "Corporate cover" : "Sub-product"} name={id} error={error} hint={corporate ? "GMC, GPA, WC... Picks the product for you." : undefined}>
+      {name ? <input type="hidden" name={name} value={value} /> : null}
+      {corporate ? (
+        <div className="space-y-2">
+          <NativeSelect
+            id={id}
+            value={known ? value : other ? "__other" : ""}
+            onChange={(event) => {
+              const next = event.target.value;
+              if (next === "__other") {
+                setOther(true);
+                onChange("", null);
+              } else {
+                setOther(false);
+                onChange(next, coverProduct(next));
+              }
+            }}
+          >
+            <option value="">Not decided yet</option>
+            {CORPORATE_COVERS.map((c) => (
+              <option key={c.code} value={c.code}>
+                {c.label}
+              </option>
+            ))}
+            <option value="__other">Other (type it)</option>
+          </NativeSelect>
+          {other ? (
+            <Input aria-label="Other cover" maxLength={200} value={value} onChange={(e) => onChange(e.target.value, null)} placeholder="e.g. Group Gratuity" />
+          ) : null}
+        </div>
+      ) : (
+        <Input id={id} maxLength={200} value={value} onChange={(e) => onChange(e.target.value, null)} placeholder="e.g. Family floater, Term plan" />
+      )}
+    </Field>
+  );
+}
+
+/** One extra policy card on the form: the policy's own fields, the company's come from the first card. */
+function PolicyCardEditor({
+  index,
+  card,
+  corporate,
+  onChange,
+  onRemove,
+}: {
+  index: number;
+  card: CardDraft;
+  corporate: boolean;
+  onChange: (card: CardDraft) => void;
+  onRemove: () => void;
+}) {
+  const set = (patch: Partial<CardDraft>) => onChange({ ...card, ...patch });
+  const id = (field: string) => `card${index}_${field}`;
+  const oneTime = isOneTimeProduct(card.policy_product);
+  const dateRequired = needsRenewalDate(card.type, card.policy_product);
+  return (
+    <section className="rounded-2xl border border-dashed border-brand-200 bg-card p-5 shadow-card" aria-label={`Policy card ${index + 2}`}>
+      <div className="mb-4 flex items-start justify-between gap-2">
+        <div>
+          <h2 className="flex items-center gap-2 font-semibold">
+            <Layers className="size-4 text-primary" />
+            Policy card {index + 2}
+            {card.sub_product_name ? <span className="font-normal text-muted-foreground">· {card.sub_product_name}</span> : null}
+          </h2>
+          <p className="text-sm text-muted-foreground">Same company and contacts as above. Fill what is different for this policy.</p>
+        </div>
+        <Button type="button" variant="ghost" size="sm" onClick={onRemove}>
+          <Trash2 />
+          Remove
+        </Button>
+      </div>
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <SubProductField
+          id={id("sub_product_name")}
+          corporate={corporate}
+          value={card.sub_product_name}
+          onChange={(value, product) =>
+            set({ sub_product_name: value, ...(product && card.policy_product === UNSPECIFIED_PRODUCT ? { policy_product: product } : {}) })
+          }
+        />
+        <Field label="Policy product" name={id("policy_product")}>
+          <NativeSelect id={id("policy_product")} value={card.policy_product} onChange={(e) => set({ policy_product: e.target.value })}>
+            {POLICY_PRODUCTS.map((p) => (
+              <option key={p}>{p}</option>
+            ))}
+          </NativeSelect>
+        </Field>
+        <Field label="New, renewal or rollover" name={id("type")}>
+          <NativeSelect id={id("type")} value={card.type} onChange={(e) => set({ type: e.target.value })}>
+            {LEAD_TYPES.map((t) => (
+              <option key={t}>{t}</option>
+            ))}
+          </NativeSelect>
+        </Field>
+        {oneTime ? null : (
+          <Field label={dateRequired ? "Renewal date" : "Renewal date (optional)"} name={id("renewal_date")}>
+            <Input id={id("renewal_date")} type="date" required={dateRequired} value={card.renewal_date} onChange={(e) => set({ renewal_date: e.target.value })} />
+          </Field>
+        )}
+        <Field label="Status" name={id("status")}>
+          <NativeSelect id={id("status")} value={card.status} onChange={(e) => set({ status: e.target.value })}>
+            {CARD_STATUSES.map((s) => (
+              <option key={s}>{s}</option>
+            ))}
+          </NativeSelect>
+        </Field>
+        <Field label="Premium (₹, optional)" name={id("premium_inr")}>
+          <Input id={id("premium_inr")} inputMode="decimal" maxLength={20} value={card.premium_inr} onChange={(e) => set({ premium_inr: e.target.value })} />
+        </Field>
+        <Field label="Insurer (optional)" name={id("insurer_name")}>
+          <Input id={id("insurer_name")} maxLength={200} value={card.insurer_name} onChange={(e) => set({ insurer_name: e.target.value })} />
+        </Field>
+        <Field label="Policy number (optional)" name={id("policy_number")}>
+          <Input id={id("policy_number")} maxLength={100} value={card.policy_number} onChange={(e) => set({ policy_number: e.target.value })} />
+        </Field>
+        <Field label="RM (optional)" name={id("relationship_manager")}>
+          <Input
+            id={id("relationship_manager")}
+            maxLength={200}
+            value={card.relationship_manager}
+            onChange={(e) => set({ relationship_manager: e.target.value })}
+          />
+        </Field>
+      </div>
     </section>
   );
 }
@@ -231,7 +432,19 @@ function DuplicatePanel({
   );
 }
 
-export function LeadForm({ mode, lead, agents = [], currentUserId, isAdmin, prefill, card, onCancel }: Props) {
+export function LeadForm({
+  mode,
+  lead,
+  agents = [],
+  currentUserId,
+  isAdmin,
+  prefill,
+  card,
+  onCancel,
+  groups = [],
+  siblings = [],
+  startWithNewCard = false,
+}: Props) {
   // One action for the form: "Add my contacts to this lead" buttons carry
   // merge_into and go to the merge action; everything else saves.
   // A call that fails on the way (network, platform limit, new deploy) keeps
@@ -248,6 +461,7 @@ export function LeadForm({ mode, lead, agents = [], currentUserId, isAdmin, pref
   }, {});
 
   const values = state.values ?? initialValues(lead, card ? { ...prefill, visiting_card_path: card.path } : prefill);
+  if (!state.values && lead) values.company_group_id = lead.company_group_id ? String(lead.company_group_id) : "";
   const errors = state.fieldErrors ?? {};
   const error = state.error;
 
@@ -306,13 +520,54 @@ export function LeadForm({ mode, lead, agents = [], currentUserId, isAdmin, pref
   const isLost = status === LOST_STATUS;
   const hasProduct = kind.policy_product !== UNSPECIFIED_PRODUCT;
   const notesRef = useRef<HTMLTextAreaElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const corporate = kind.business_type === "Corporate";
+
+  // The first card's sub-product (the corporate cover picks the product).
+  const [subChoice, setSubChoice] = useState({ key: formKey, value: values.sub_product_name });
+  const subProduct = subChoice.key === formKey ? subChoice.value : values.sub_product_name;
+
+  // Extra policy cards typed on this form.
+  const firstDrafts = (): CardDraft[] => {
+    if (values.extra_cards) return parseDrafts(values.extra_cards);
+    return startWithNewCard && lead ? [draftFrom(values)] : [];
+  };
+  const [draftState, setDraftState] = useState(() => ({ key: formKey, cards: firstDrafts() }));
+  const drafts = draftState.key === formKey ? draftState.cards : firstDrafts();
+  const setDrafts = (cards: CardDraft[]) => setDraftState({ key: formKey, cards });
+
+  // Group of sister companies.
+  const [groupState, setGroupState] = useState({ key: formKey, value: values.company_group_id ?? "" });
+  const groupChoice = groupState.key === formKey ? groupState.value : (values.company_group_id ?? "");
+
+  function draftFrom(source: Record<string, string>): CardDraft {
+    // What is usually the same on a company's next policy is filled in; the agent changes what differs.
+    return {
+      ...BLANK_CARD,
+      type: source.type || "New",
+      renewal_date: source.renewal_date ?? "",
+      status: (CARD_STATUSES as readonly string[]).includes(source.status) ? source.status : "Prospect",
+      insurer_name: source.insurer_name ?? "",
+      relationship_manager: source.relationship_manager ?? "",
+    };
+  }
+
+  function addCard() {
+    const current: Record<string, string> = {};
+    if (formRef.current) {
+      for (const [k, v] of new FormData(formRef.current)) if (typeof v === "string") current[k] = v;
+    }
+    setDrafts([...drafts, draftFrom(current)]);
+  }
 
   return (
     <form
       key={formKey}
+      ref={formRef}
       action={formAction}
       className="space-y-5"
     >
+      <input type="hidden" name="extra_cards" value={JSON.stringify(drafts)} />
       {error ? (
         <div role="alert" className="flex flex-wrap items-center gap-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
           <span className="min-w-0 flex-1">{error}</span>
@@ -473,7 +728,7 @@ export function LeadForm({ mode, lead, agents = [], currentUserId, isAdmin, pref
             <NativeSelect
               id="policy_product"
               name="policy_product"
-              defaultValue={values.policy_product}
+              value={kind.policy_product}
               onChange={(event) => setKindChoice({ ...kind, key: formKey, policy_product: event.target.value })}
             >
               {POLICY_PRODUCTS.map((p) => (
@@ -501,24 +756,25 @@ export function LeadForm({ mode, lead, agents = [], currentUserId, isAdmin, pref
               <Input id="policy_number" name="policy_number" maxLength={100} defaultValue={values.policy_number} />
             </Field>
           </div>
-          <Field label="Sub-product" name="sub_product_name" error={errors.sub_product_name}>
-            <Input
-              id="sub_product_name"
-              name="sub_product_name"
-              maxLength={200}
-              defaultValue={values.sub_product_name}
-              placeholder="e.g. Group health, WC"
-            />
-          </Field>
-          <Field label="Address" name="address" error={errors.address} className="md:col-span-2">
-            <Input
-              id="address"
-              name="address"
-              maxLength={1000}
-              defaultValue={values.address}
-              placeholder="Office address (from the visiting card)"
-            />
-          </Field>
+          <SubProductField
+            id="sub_product_name_input"
+            name="sub_product_name"
+            corporate={corporate}
+            value={subProduct}
+            error={errors.sub_product_name}
+            onChange={(value, product) => {
+              setSubChoice({ key: formKey, value });
+              if (product && kind.policy_product === UNSPECIFIED_PRODUCT) setKindChoice({ ...kind, key: formKey, policy_product: product });
+            }}
+          />
+          {/* The address comes from a scanned visiting card only; it is kept, never typed here. */}
+          {values.address ? (
+            <div className="space-y-1.5 md:col-span-2">
+              <input type="hidden" name="address" value={values.address} />
+              <p className="text-sm font-medium">Address (from the visiting card)</p>
+              <p className="rounded-md border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">{values.address}</p>
+            </div>
+          ) : null}
           {oneTime ? (
             <div className="space-y-1.5">
               <p className="text-sm font-medium">Renewal date</p>
@@ -574,8 +830,93 @@ export function LeadForm({ mode, lead, agents = [], currentUserId, isAdmin, pref
               </NativeSelect>
             </Field>
           ) : null}
+          <div className="grid gap-4 md:col-span-2 md:grid-cols-2 xl:col-span-3 xl:grid-cols-3">
+            <Field
+              label="Group of companies (optional)"
+              name="company_group_id"
+              error={errors.company_group_id}
+              hint="Sister companies under one parent, e.g. Nivaas and Essen under Navanavami Consulting."
+            >
+              <NativeSelect
+                id="company_group_id"
+                name="company_group_id"
+                value={groupChoice}
+                onChange={(event) => setGroupState({ key: formKey, value: event.target.value })}
+              >
+                <option value="">Not in a group</option>
+                {groups.map((g) => (
+                  <option key={g.id} value={String(g.id)}>
+                    {g.name} ({g.companies} {g.companies === 1 ? "company" : "companies"})
+                  </option>
+                ))}
+                <option value="new">+ New group…</option>
+              </NativeSelect>
+            </Field>
+            {groupChoice === "new" ? (
+              <Field label="New group's name" name="company_group_name" error={errors.company_group_name}>
+                <Input
+                  id="company_group_name"
+                  name="company_group_name"
+                  maxLength={200}
+                  required
+                  defaultValue={values.company_group_name}
+                  placeholder="e.g. Navanavami Consulting"
+                />
+              </Field>
+            ) : null}
+            {groupChoice ? (
+              <label className="flex items-center gap-2 self-end pb-2 text-sm">
+                <input type="checkbox" name="company_group_main" className="size-4 accent-primary" defaultChecked={values.company_group_main === "on"} />
+                This is the main (parent) company of the group
+              </label>
+            ) : null}
+          </div>
         </div>
       </Section>
+
+      {siblings.filter((c) => c.id !== lead?.id).length > 0 ? (
+        <div className="rounded-2xl border bg-card p-4 shadow-card">
+          <p className="mb-2 text-sm font-medium">Other policy cards of this company</p>
+          <ul className="flex flex-wrap gap-2">
+            {siblings
+              .filter((c) => c.id !== lead?.id)
+              .map((c) => (
+                <li key={c.id}>
+                  {c.visible ? (
+                    <Link prefetch={false} href={`/leads/${c.id}/edit`} className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm hover:border-primary hover:text-primary">
+                      {c.sub_product_name || c.policy_product}
+                      <span className="text-xs text-muted-foreground">· {c.status}</span>
+                    </Link>
+                  ) : (
+                    <span className="inline-flex rounded-full border px-3 py-1 text-sm text-muted-foreground">{c.sub_product_name || c.policy_product}</span>
+                  )}
+                </li>
+              ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {drafts.map((draft, index) => (
+        <PolicyCardEditor
+          key={index}
+          index={index}
+          card={draft}
+          corporate={corporate}
+          onChange={(next) => setDrafts(drafts.map((d, i) => (i === index ? next : d)))}
+          onRemove={() => setDrafts(drafts.filter((_, i) => i !== index))}
+        />
+      ))}
+
+      {drafts.length < MAX_NEW_CARDS ? (
+        <button
+          type="button"
+          onClick={addCard}
+          className="flex w-full items-center justify-center gap-2 rounded-2xl border border-dashed px-4 py-3 text-sm font-medium text-muted-foreground transition-colors hover:border-primary hover:text-primary"
+        >
+          <Plus className="size-4" />
+          {corporate ? "Add another policy card for this company (e.g. GPA next to GMC)" : "Add another policy card for this client"}
+        </button>
+      ) : null}
 
       <div className="grid gap-5 lg:grid-cols-2">
         {(["poc", "poc2"] as const).map((prefix) => (
@@ -692,7 +1033,7 @@ export function LeadForm({ mode, lead, agents = [], currentUserId, isAdmin, pref
         )}
         <Button type="submit" disabled={pending}>
           {pending ? <Loader2 className="animate-spin" /> : null}
-          {mode === "edit" ? "Save changes" : "Save lead"}
+          {mode === "edit" ? "Save changes" : drafts.length > 0 ? `Save lead with ${drafts.length + 1} policy cards` : "Save lead"}
         </Button>
       </div>
     </form>

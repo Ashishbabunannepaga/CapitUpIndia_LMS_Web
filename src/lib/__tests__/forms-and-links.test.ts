@@ -113,6 +113,7 @@ describe("parseLeadFilters", () => {
       duplicates: false,
       stale: false,
       tag: null,
+      group: null,
       outcome: null,
       startFrom: null,
       startTo: null,

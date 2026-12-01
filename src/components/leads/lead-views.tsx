@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { LeadLink } from "@/components/leads/lead-link";
 import { Building2, Mail, Phone, User, UserX } from "lucide-react";
 
@@ -12,7 +13,30 @@ import { leadCode } from "@/lib/codes";
 import { StatusSelect } from "./status-select";
 
 /** A lead as the list screens get it; tags and staleness come from listLeads. */
-type ListLead = LeadWithAgent & { tags?: LeadTag[]; is_stale?: boolean; last_activity_at?: string };
+type ListLead = LeadWithAgent & { tags?: LeadTag[]; is_stale?: boolean; last_activity_at?: string; card_count?: number; group_name?: string | null };
+
+/** "3 policies" for a company with several policy cards, and its group of sister companies. */
+function CompanyMarks({ lead }: { lead: ListLead }) {
+  return (
+    <>
+      {lead.card_count && lead.card_count > 1 ? (
+        <span className="rounded-full border border-brand-200 bg-brand-50 px-1.5 py-0.5 text-[11px] font-medium text-primary" title="Policy cards this company has">
+          {lead.card_count} policies
+        </span>
+      ) : null}
+      {lead.group_name && lead.company_group_id ? (
+        <Link
+          prefetch={false}
+          href={`/leads?group=${lead.company_group_id}`}
+          className="rounded-full border px-1.5 py-0.5 text-[11px] hover:border-primary hover:text-primary"
+          title="Group of sister companies"
+        >
+          {lead.group_name}
+        </Link>
+      ) : null}
+    </>
+  );
+}
 
 /** Stale and tag badges, shown under the company name. */
 export function LeadFlags({ lead }: { lead: ListLead }) {
@@ -132,6 +156,7 @@ export function LeadsTable({
                     <span>{lead.business_type}</span>
                     {lead.is_duplicate ? <DuplicateBadge label={lead.duplicate_label} /> : null}
                     <LeadFlags lead={lead} />
+                    <CompanyMarks lead={lead} />
                   </div>
                 </td>
                 <td className="px-4 py-3">
@@ -194,6 +219,7 @@ export function LeadCards({ leads, showAgent }: { leads: ListLead[]; showAgent: 
             <Badge variant="secondary">{lead.business_type}</Badge>
             {lead.is_duplicate ? <DuplicateBadge label={lead.duplicate_label} /> : null}
             <LeadFlags lead={lead} />
+            <CompanyMarks lead={lead} />
           </div>
           <dl className="space-y-1.5 text-sm">
             <div className="flex items-center gap-2">

@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { blob, check, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { blob, check, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex, type AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 
 // D1 (SQLite) schema. Ported from the old Supabase migrations (see git history
 // before the Cloudflare move); their comments explained the business rules. Differences from Postgres:
@@ -273,6 +273,16 @@ export const leads = sqliteTable(
     premium_inr: real("premium_inr"),
     insurer_name: text("insurer_name").notNull().default(""),
     policy_number: text("policy_number").notNull().default(""),
+    /**
+     * Policy cards of one company (migration 0025): every card of the company
+     * carries the id of its first card, so one client can hold GMC, GPA, WC...
+     * as separate cards, each with its own renewal date, status and policy
+     * history. Null while the company has only one card. No foreign key: the
+     * first card can be deleted and the others still belong together.
+     */
+    account_id: integer("account_id"),
+    /** The group of sister companies this company belongs to (company_groups), if any. */
+    company_group_id: integer("company_group_id").references((): AnySQLiteColumn => companyGroups.id, { onDelete: "set null" }),
     created_by: text("created_by").references(() => profiles.id, { onDelete: "set null" }),
     created_at: createdAt(),
     updated_at: updatedAt(),
@@ -291,6 +301,8 @@ export const leads = sqliteTable(
     index("leads_created_at_idx").on(t.created_at),
     index("leads_updated_at_idx").on(t.updated_at),
     index("leads_duplicate_idx").on(t.is_duplicate),
+    index("leads_account_idx").on(t.account_id),
+    index("leads_company_group_idx").on(t.company_group_id),
     check("leads_client_name_len", sql`length(trim(${t.client_name})) between 1 and 300`),
     check("leads_type", sql`${t.legacy_type} in ('New', 'Renewal')`),
     check("leads_lead_type", sql`${t.type} in (${inList(LEAD_TYPES)})`),
@@ -312,6 +324,29 @@ export const leads = sqliteTable(
     check("leads_address_len", sql`length(${t.address}) <= 1000`),
     check("leads_notes_len", sql`length(${t.notes}) <= 20000`),
     check("leads_relationship_manager_len", sql`length(${t.relationship_manager}) <= 200`),
+  ],
+);
+
+/**
+ * A group of sister companies under one parent (migration 0025), for example
+ * Navami Ventures, Nivaas, Essen and Susan under Navanavami Consulting. Leads
+ * point at their group (leads.company_group_id); `main_lead_id` is the parent
+ * company's own lead when it is in the CRM too.
+ */
+export const companyGroups = sqliteTable(
+  "company_groups",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    name: text("name").notNull(),
+    name_normalized: text("name_normalized").notNull(),
+    main_lead_id: integer("main_lead_id").references((): AnySQLiteColumn => leads.id, { onDelete: "set null" }),
+    created_by: text("created_by").references(() => profiles.id, { onDelete: "set null" }),
+    created_at: createdAt(),
+    updated_at: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("company_groups_name_idx").on(t.name_normalized),
+    check("company_groups_name_len", sql`length(trim(${t.name})) between 1 and 200`),
   ],
 );
 

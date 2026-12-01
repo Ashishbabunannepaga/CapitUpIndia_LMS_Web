@@ -50,6 +50,8 @@ export type LeadFilters = {
   /** Only open leads with no activity for longer than the stale threshold. */
   stale: boolean;
   tag: LeadTag | null;
+  /** A group of sister companies (company_groups id). */
+  group: number | null;
   /** Clients (Closed Won/Auto Renewed), Closed Lost, or any closed. */
   outcome: OutcomeFilter | null;
   /** Policy start date range (YYYY-MM-DD, inclusive) from the lead's transactions. */
@@ -89,6 +91,7 @@ export function parseLeadFilters(params: RawParams): LeadFilters {
     duplicates: one(params, "duplicates") === "1",
     stale: one(params, "stale") === "1",
     tag: isLeadTag(one(params, "tag")) ? (one(params, "tag") as LeadTag) : null,
+    group: /^\d{1,9}$/.test(one(params, "group")) ? Number(one(params, "group")) : null,
     outcome: Object.hasOwn(OUTCOME_FILTERS, one(params, "outcome")) ? (one(params, "outcome") as OutcomeFilter) : null,
     startFrom: isIsoDate(one(params, "start_from")) ? one(params, "start_from") : null,
     startTo: isIsoDate(one(params, "start_to")) ? one(params, "start_to") : null,
@@ -118,6 +121,7 @@ export function leadsHref(filters: Partial<LeadFilters>): string {
   if (filters.duplicates) params.set("duplicates", "1");
   if (filters.stale) params.set("stale", "1");
   if (filters.tag) params.set("tag", filters.tag);
+  if (filters.group) params.set("group", String(filters.group));
   if (filters.outcome) params.set("outcome", filters.outcome);
   if (filters.startFrom) params.set("start_from", filters.startFrom);
   if (filters.startTo) params.set("start_to", filters.startTo);

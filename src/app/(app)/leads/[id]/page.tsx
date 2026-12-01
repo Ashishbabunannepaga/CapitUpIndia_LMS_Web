@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { LeadLink } from "@/components/leads/lead-link";
 import { notFound } from "next/navigation";
-import { AlertTriangle, ArrowLeft, CalendarClock, CheckCircle2, Mail, MessageCircle, Pencil, Phone } from "lucide-react";
+import { AlertTriangle, ArrowLeft, CalendarClock, CheckCircle2, Layers, Mail, MessageCircle, Pencil, Phone, Plus } from "lucide-react";
 
 import { DuplicateBadge, RenewalDate } from "@/components/leads/lead-badges";
 import {
@@ -37,6 +37,10 @@ import { closesCycle, nextRenewalDate } from "@/lib/renewal-rollover";
 import { findSimilarLeads, getLeadPage } from "@/lib/leads";
 import { cn } from "@/lib/utils";
 import { leadHistory } from "@/server/data/history";
+import { getCompanyGroup, listCompanyGroups } from "@/server/data/company-groups";
+import { listPolicyCards } from "@/server/data/leads";
+import { CompanyGroupEditor, LinkPolicyCardButton } from "@/components/leads/company-panels";
+import { STATUS_STYLES } from "@/lib/domain";
 
 export const metadata: Metadata = { title: "Lead" };
 
@@ -46,6 +50,9 @@ const SAVED_MESSAGES: Record<string, string> = {
   created_no_meeting: "Lead saved, but the meeting could not be added. Add it under Meetings and tasks below.",
   updated: "Changes saved.",
   merged: "Your contacts were added to this lead instead of creating a duplicate.",
+  updated_cards: "Changes saved, and the new policy cards were added to this company.",
+  updated_cards_failed: "Changes saved, but a new policy card could not be added. Add it again from Policies for this company.",
+  created_cards_failed: "Lead saved, but a policy card could not be added. Add it again from Policies for this company.",
 };
 
 function Panel({
@@ -195,7 +202,19 @@ export default async function LeadPage({ params, searchParams }: PageProps<"/lea
   if (!data) notFound();
   const { lead, notes, events, contacts } = data;
   const team = admin ? data.team : [];
-  const similar = await findSimilarLeads(lead.client_name, id);
+  const [similar, cards, groupChoices, group] = await Promise.all([
+    findSimilarLeads(lead.client_name, id),
+    listPolicyCards(ctx, profile, id),
+    listCompanyGroups(ctx, profile),
+    lead.company_group_id ? getCompanyGroup(ctx, profile, lead.company_group_id) : null,
+  ]);
+  const cardIds = new Set(cards.map((c) => c.id));
+  // Sister companies of the group, one entry per company (its cards together).
+  const sisters = new Map<number, NonNullable<typeof group>["members"]>();
+  for (const member of group?.members ?? []) {
+    if (cardIds.has(member.lead_id)) continue;
+    sisters.set(member.company_key, [...(sisters.get(member.company_key) ?? []), member]);
+  }
   // Served by ./card/route.ts, which checks access again. The card's file name
   // in the URL makes a replaced card a new URL, so caching stays safe.
   const cardVersion = lead.visiting_card_path?.split("/").pop()?.split(".")[0];
@@ -206,7 +225,9 @@ export default async function LeadPage({ params, searchParams }: PageProps<"/lea
 
   // Other records for the same company. A newer record is flagged as a
   // duplicate; the original owner still sees who else holds the company.
-  const sameCompany = similar.filter((match) => match.is_exact);
+  // The company's own policy cards are listed under Policies, not as other records.
+  const sameCompany = similar.filter((match) => match.is_exact && !cardIds.has(match.lead_id));
+  const canLink = (match: { assigned_agent_id: string | null }) => admin || match.assigned_agent_id === profile.id;
   // An agent whose duplicate only matches their own records has no one to clash
   // with, so they get the gentler same-company note instead of the warning.
   const ownDuplicate =
@@ -351,6 +372,11 @@ export default async function LeadPage({ params, searchParams }: PageProps<"/lea
                           <span className="font-medium">{match.client_name}</span>
                         )}{" "}
                         <span className="text-red-800/80 dark:text-red-100/80">· {match.assigned_agent_name}</span>
+                        {match.is_exact && !cardIds.has(match.lead_id) && canLink(match) ? (
+                          <span className="ml-2 inline-block align-middle">
+                            <LinkPolicyCardButton leadId={lead.id} otherId={match.lead_id} />
+                          </span>
+                        ) : null}
                       </li>
                     ))}
                   </ul>
@@ -384,12 +410,17 @@ export default async function LeadPage({ params, searchParams }: PageProps<"/lea
                     <span className="font-medium">{match.client_name}</span>
                   )}{" "}
                   · {match.assigned_agent_name}
+                  {canLink(match) ? (
+                    <span className="ml-2 inline-block align-middle">
+                      <LinkPolicyCardButton leadId={lead.id} otherId={match.lead_id} />
+                    </span>
+                  ) : null}
                 </li>
               ))}
             </ul>
             <p className="mt-1 text-amber-800/80 dark:text-amber-100/80">
               {ownDuplicate
-                ? "All of these records are yours. Your admin can merge them or clear the duplicate flag."
+                ? "All of these records are yours. If they are other policies of the same company, link them as cards."
                 : "Coordinate before reaching out so the client hears from one person."}
             </p>
           </div>
@@ -440,6 +471,126 @@ export default async function LeadPage({ params, searchParams }: PageProps<"/lea
             </Panel>
           ) : (
             <>
+              <Panel
+                title={`Policies for this company (${cards.length})`}
+                actions={
+                  <Button asChild size="sm" variant="outline">
+                    <Link href={`/leads/${lead.id}/edit?card=new`}>
+                      <Plus />
+                      Add policy card
+                    </Link>
+                  </Button>
+                }
+              >
+                <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                  {cards.map((c) => {
+                    const body = (
+                      <>
+                        <span className="flex items-center justify-between gap-2">
+                          <span className="font-medium">{c.sub_product_name || c.policy_product}</span>
+                          {c.visible ? (
+                            <span className={cn("rounded-full border px-2 py-0.5 text-xs", STATUS_STYLES[c.status].badge)}>{c.status}</span>
+                          ) : null}
+                        </span>
+                        <span className="text-xs text-muted-foreground">
+                          {c.policy_product}
+                          {c.visible ? ` · ${c.renewal_date ? `Renews ${formatDate(c.renewal_date)}` : "No renewal date"}` : ` · ${c.assigned_agent_name}`}
+                          {c.visible && c.premium_inr != null ? ` · ${formatInr(c.premium_inr)}` : ""}
+                        </span>
+                      </>
+                    );
+                    return (
+                      <li key={c.id}>
+                        {c.id === lead.id ? (
+                          <div className="flex flex-col gap-1 rounded-lg border-2 border-primary/60 bg-primary/5 p-3" aria-current="true">
+                            {body}
+                          </div>
+                        ) : c.visible ? (
+                          <LeadLink href={`/leads/${c.id}`} className="flex flex-col gap-1 rounded-lg border p-3 transition-colors hover:border-primary">
+                            {body}
+                          </LeadLink>
+                        ) : (
+                          <div className="flex flex-col gap-1 rounded-lg border border-dashed p-3">{body}</div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+                {cards.length === 1 ? (
+                  <p className="mt-3 text-xs text-muted-foreground">
+                    Does this company have another policy with us (GPA next to GMC, say)? Add it as a card instead of a new lead.
+                  </p>
+                ) : null}
+              </Panel>
+
+              <Panel
+                title={group ? `Group: ${group.name}` : "Group of companies"}
+                actions={
+                  group ? (
+                    <Button asChild size="sm" variant="outline">
+                      <Link href={`/leads/new?mode=manual&group=${group.id}`}>
+                        <Plus />
+                        Add a sister company
+                      </Link>
+                    </Button>
+                  ) : null
+                }
+              >
+                {group ? (
+                  <div className="space-y-3 text-sm">
+                    <p className="text-muted-foreground">
+                      {group.main_lead_id && cardIds.has(group.main_lead_id)
+                        ? "This is the main (parent) company of the group."
+                        : group.main_lead_id
+                          ? `Main company: ${group.members.find((m) => m.lead_id === group.main_lead_id)?.client_name ?? "not in the CRM"}.`
+                          : "No main company chosen yet."}
+                    </p>
+                    {sisters.size > 0 ? (
+                      <ul className="divide-y rounded-lg border">
+                        {[...sisters.values()].map((members) => {
+                          const first = members[0];
+                          return (
+                            <li key={first.company_key} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                              <span className="flex items-center gap-2">
+                                <Layers className="size-4 text-muted-foreground" />
+                                {first.visible ? (
+                                  <LeadLink href={`/leads/${first.lead_id}`} className="font-medium hover:text-primary hover:underline">
+                                    {first.client_name}
+                                  </LeadLink>
+                                ) : (
+                                  <span className="font-medium">{first.client_name}</span>
+                                )}
+                                {group.main_lead_id && members.some((m) => m.lead_id === group.main_lead_id) ? (
+                                  <Badge variant="secondary">Main</Badge>
+                                ) : null}
+                              </span>
+                              <span className="text-xs text-muted-foreground">
+                                {members.map((m) => m.sub_product_name || m.policy_product).join(", ")} · {first.assigned_agent_name}
+                              </span>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    ) : (
+                      <p className="text-muted-foreground">No sister companies in this group yet.</p>
+                    )}
+                    <CompanyGroupEditor
+                      leadId={lead.id}
+                      groups={groupChoices}
+                      currentGroupId={lead.company_group_id}
+                      isMain={Boolean(group.main_lead_id && cardIds.has(group.main_lead_id))}
+                    />
+                  </div>
+                ) : (
+                  <div className="space-y-3 text-sm">
+                    <p className="text-muted-foreground">
+                      Part of a family of companies? Group sister companies under their parent so the team sees the whole account.
+                    </p>
+                    <CompanyGroupEditor leadId={lead.id} groups={groupChoices} currentGroupId={null} isMain={false} />
+                  </div>
+                )}
+              </Panel>
+
               <Panel title="Policy">
                 <dl className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
                   <Fact label={lead.status === "Auto Renewed" ? "Auto-renews on" : "Renewal date"}>

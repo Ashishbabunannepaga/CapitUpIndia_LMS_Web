@@ -7,6 +7,7 @@ import { isAdmin, requireSession } from "@/lib/auth";
 import { cleanExtractedLead, type ExtractedLead } from "@/lib/ai/lead-cleanup";
 import { todayInBusinessTz } from "@/lib/dates";
 import { getTeam } from "@/lib/leads";
+import { listCompanyGroups } from "@/server/data/company-groups";
 import { getWhatsAppLeadDraft } from "@/server/data/whatsapp";
 
 export const metadata: Metadata = { title: "Add lead" };
@@ -26,6 +27,9 @@ export default async function NewLeadPage({ searchParams }: PageProps<"/leads/ne
   // Cleaned again here, so a stored draft can never carry odd values into the form.
   const fromWhatsApp = wa ? { ...cleanExtractedLead(wa.lead as Partial<ExtractedLead>, { today: todayInBusinessTz() }), dropped: wa.dropped } : undefined;
   const mode = params.mode === "manual" && !fromWhatsApp ? "manual" : "ai";
+  const groups = await listCompanyGroups(ctx, profile);
+  // "Add a sister company" on a group opens the form already in that group.
+  const groupId = typeof params.group === "string" && groups.some((g) => String(g.id) === params.group) ? Number(params.group) : null;
 
   return (
     <div className="mx-auto max-w-6xl">
@@ -41,6 +45,8 @@ export default async function NewLeadPage({ searchParams }: PageProps<"/leads/ne
       <IntakeWorkspace
         key={fromWhatsApp ? `wa-${params.wa}` : mode}
         agents={agents}
+        groups={groups}
+        groupId={groupId}
         currentUserId={profile.id}
         isAdmin={admin}
         aiConfigured={isAiConfigured()}

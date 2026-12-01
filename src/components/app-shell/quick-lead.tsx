@@ -72,6 +72,7 @@ export function QuickLeadButton() {
           {setup ? (
             <IntakeWorkspace
               agents={setup.agents}
+              groups={setup.groups}
               currentUserId={setup.currentUserId}
               isAdmin={setup.isAdmin}
               aiConfigured={setup.aiConfigured}
