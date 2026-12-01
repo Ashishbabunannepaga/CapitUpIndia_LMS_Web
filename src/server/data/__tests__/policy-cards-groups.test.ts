@@ -13,6 +13,7 @@ import {
   setLeadCompanyGroup,
 } from "../company-groups";
 import { AccessDeniedError } from "../errors";
+import { findSimilarLeads } from "../duplicates";
 import { addLeadContact, addPolicyCard, assignLead, createLead, getLead, linkPolicyCards, listLeads, listPolicyCards, updateLead } from "../leads";
 import { testWorld } from "./helpers";
 
@@ -105,6 +106,15 @@ describe("policy cards", () => {
     expect([other.visible, other.renewal_date, other.assigned_agent_name]).toEqual([false, null, "Neha Agent"]);
   });
 
+  it("does not call a company's own cards duplicates when it is renamed", async () => {
+    const first = await createLead(w.ctx, w.amit, { client_name: "Rename Check Pvt Ltd", poc_contact_number: "9845099999" });
+    const gpa = await addPolicyCard(w.ctx, w.amit, first, { sub_product_name: "GPA" });
+    const similar = await findSimilarLeads(w.ctx, w.amit, "Rename Check Pvt Ltd", { excludeId: first, phones: ["9845099999"] });
+    // Only the separate company shows; the GPA card of this company does not.
+    expect(similar.map((s) => s.lead_id)).not.toContain(gpa);
+    expect(similar.map((s) => s.lead_id)).not.toContain(first);
+  });
+
   it("lists the number of cards per company", async () => {
     const { leads } = await listLeads(w.ctx, w.amit, parseLeadFilters({ q: "Navami Ventures" }));
     expect(leads.map((l) => l.card_count)).toEqual([2, 2]);
@@ -115,6 +125,9 @@ describe("lead form cards", () => {
   it("reads extra cards and files a corporate cover under its product", () => {
     const ok = parseExtraCards(JSON.stringify([{ sub_product_name: "GTL", type: "New" }]));
     expect(ok.ok && ok.cards[0].policy_product).toBe("Life");
+    const empty = parseExtraCards(JSON.stringify([{ type: "New" }]));
+    expect(empty.ok).toBe(false);
+    if (!empty.ok) expect(empty.error).toMatch(/Pick the cover or product/);
     const bad = parseExtraCards(JSON.stringify([{ type: "Renewal" }]));
     expect(bad.ok).toBe(false);
     if (!bad.ok) expect(bad.error).toMatch(/Policy card 2/);

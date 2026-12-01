@@ -71,6 +71,7 @@ export async function listCalendarEvents(
       lead_name: leads.client_name,
       business_type: leads.business_type,
       policy_product: leads.policy_product,
+      sub_product_name: leads.sub_product_name,
       status: leads.status,
     })
     .from(events)
@@ -85,10 +86,10 @@ export async function listCalendarEvents(
     )
     .orderBy(asc(events.event_timestamp))
     .limit(Math.min(range.limit ?? 1000, 2000));
-  return rows.map(({ event, lead_name, business_type, policy_product, status }) => ({
+  return rows.map(({ event, lead_name, business_type, policy_product, sub_product_name, status }) => ({
     ...event,
     lead_name,
-    product_label: policy_product ? calendarProductLabel(policy_product, business_type) : null,
+    product_label: policy_product ? calendarProductLabel(policy_product, business_type, sub_product_name) : null,
     categories: calendarCategories(
       event.is_system_generated,
       business_type && policy_product && status ? { business_type, policy_product, status } : null,

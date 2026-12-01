@@ -89,4 +89,11 @@ test("a sister company joins the group from the group's button", async ({ page }
   await page.goto(`/leads/${lead!.id}/edit`);
   await expect(page.getByText("Other policy cards of this company")).toBeVisible();
   await shot(page, "4-edit-form");
+
+  // Renaming the company is not blocked by its own other cards, and every card takes the new name.
+  await page.getByLabel("Client or company name").fill("Cards Navami Ventures India");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page).toHaveURL(/\/leads\/\d+\?saved=/);
+  const renamed = await queryFirst<{ n: number }>(db, "select count(*) n from leads where client_name = 'Cards Navami Ventures India'");
+  expect(renamed?.n).toBe(2);
 });

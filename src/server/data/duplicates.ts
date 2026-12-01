@@ -178,12 +178,25 @@ export async function findSimilarLeads(
   } = {},
 ): Promise<SimilarLead[]> {
   const limit = Math.min(Math.max(options.limit ?? 5, 1), 50);
-  const [byName, byContact] = await Promise.all([
-    findSimilarNames(ctx, actor, clientName, { excludeId: options.excludeId, limit }),
-    findContactMatches(ctx, { phones: options.phones, emails: options.emails, excludeId: options.excludeId }, limit),
+  const [byName, byContact, ownCards] = await Promise.all([
+    findSimilarNames(ctx, actor, clientName, { excludeId: options.excludeId, limit: limit + 8 }),
+    findContactMatches(ctx, { phones: options.phones, emails: options.emails, excludeId: options.excludeId }, limit + 8),
+    sameCompanyCards(ctx, options.excludeId ?? null),
   ]);
-  const seen = new Set(byName.map((m) => m.lead_id));
-  return [...byName, ...byContact.filter((m) => !seen.has(m.lead_id))].slice(0, limit + byContact.length);
+  // The lead's own other policy cards (same company, leads.account_id) are not duplicates of it.
+  const named = byName.filter((m) => !ownCards.has(m.lead_id)).slice(0, limit);
+  const seen = new Set(named.map((m) => m.lead_id));
+  const contacts = byContact.filter((m) => !seen.has(m.lead_id) && !ownCards.has(m.lead_id)).slice(0, limit);
+  return [...named, ...contacts];
+}
+
+/** Ids of the other policy cards of this lead's company (empty for a single-card lead). */
+async function sameCompanyCards(ctx: DataContext, leadId: number | null): Promise<Set<number>> {
+  if (leadId === null) return new Set();
+  const rows = await ctx.db.all<{ id: number }>(
+    sql`select c.id from leads c join leads me on me.id = ${leadId} where me.account_id is not null and c.account_id = me.account_id and c.id <> me.id`,
+  );
+  return new Set(rows.map((r) => r.id));
 }
 
 async function findSimilarNames(

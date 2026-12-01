@@ -219,6 +219,10 @@ export const policyCardSchema = z
     policy_number: text(100),
     relationship_manager: text(200),
   })
+  .refine((v) => v.sub_product_name !== "" || v.policy_product !== "Not Specified", {
+    message: "Pick the cover or product for this card, or remove the card.",
+    path: ["sub_product_name"],
+  })
   .refine((v) => !needsRenewalDate(v.type, v.policy_product) || v.renewal_date !== "", {
     message: "Add this policy's renewal date. Only New cards can leave it empty.",
     path: ["renewal_date"],

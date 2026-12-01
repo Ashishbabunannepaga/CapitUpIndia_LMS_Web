@@ -304,7 +304,10 @@ export function calendarCategories(
 export function calendarProductLabel(
   product: PolicyProduct | null | undefined,
   businessType: BusinessType | null | undefined,
+  subProduct?: string | null,
 ): string {
+  // A company's policy cards show their own cover (GPA next to GMC), not just the product.
+  if (businessType !== "Retail" && subProduct && CORPORATE_COVERS.some((c) => c.code === subProduct)) return subProduct;
   if (!product || product === UNSPECIFIED_PRODUCT) return "Renewal";
   if (product === "Health") return businessType === "Retail" ? "Health" : "GMC";
   if (product === "Fire or Property") return "Fire";
