@@ -10,7 +10,7 @@ import {
   type AlertSender,
   type SiteProbe,
 } from "@/server/data/monitoring";
-import { rollAutoRenewals } from "@/server/data/leads";
+import { rollAutoRenewals, rollMissedRenewals } from "@/server/data/leads";
 import { deliverDueReminders, deliverTaskReminders } from "@/server/data/notifications";
 import { generate } from "@/lib/ai/client";
 import { MAX_OUTPUT_TOKENS, MODEL_CHAINS } from "@/lib/ai/models";
@@ -124,6 +124,16 @@ export async function runScheduled(env: CloudflareEnv, at = new Date(), deps: Sc
     } catch (error) {
       console.error("Auto-renewal roll failed", { message: message(error) });
       await recordAppError(ctx, { source: "job", path: "Auto renewals", message: message(error) }, at);
+    }
+  }
+  // Hourly: lost and missed renewals whose date passed move on to next year's calendar.
+  if (minute === 7) {
+    try {
+      const moved = await rollMissedRenewals(ctx, todayInBusinessTz(at));
+      if (moved > 0) console.log(`Moved ${moved} lost or missed renewal(s) to next year.`);
+    } catch (error) {
+      console.error("Missed-renewal roll failed", { message: message(error) });
+      await recordAppError(ctx, { source: "job", path: "Missed renewals", message: message(error) }, at);
     }
   }
 
