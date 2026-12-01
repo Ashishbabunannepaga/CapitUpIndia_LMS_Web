@@ -250,27 +250,55 @@ export function StatusButtons({ taskId, status }: { taskId: number; status: Task
   );
 }
 
+/** "Need update": asks the assignee for an update in the bell and on WhatsApp; their reply comes back into this chat. */
 export function NudgeButton({ taskId, name }: { taskId: number; name: string }) {
   const router = useRouter();
   const [pending, start] = useTransition();
+  const [open, setOpen] = useState(false);
+  const [ask, setAsk] = useState("");
   const [note, setNote] = useState<string | null>(null);
+  const first = name.split(" ")[0];
+  const send = () =>
+    start(async () => {
+      const r = await safeAction(() => nudgeWorkTaskAction(taskId, ask));
+      setNote(r.ok ? `Asked ${first} for an update. Their reply comes back here.` : r.error);
+      if (r.ok) {
+        setOpen(false);
+        setAsk("");
+        router.refresh();
+      }
+    });
+  if (!open)
+    return (
+      <div className="space-y-1">
+        <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
+          <BellRing /> Need update
+        </Button>
+        {note ? <p className="text-xs text-muted-foreground">{note}</p> : null}
+      </div>
+    );
   return (
-    <div className="space-y-1">
-      <Button
-        size="sm"
-        variant="outline"
-        disabled={pending}
-        onClick={() =>
-          start(async () => {
-            const r = await safeAction(() => nudgeWorkTaskAction(taskId));
-            setNote(r.ok ? `Nudged ${name}.` : r.error);
-            if (r.ok) router.refresh();
-          })
-        }
-      >
-        <BellRing /> Nudge {name.split(" ")[0]}
-      </Button>
-      {note ? <p className="text-xs text-muted-foreground">{note}</p> : null}
+    <div className="w-full space-y-2 rounded-md border p-2">
+      <label htmlFor={`need-update-${taskId}`} className="text-xs font-medium">
+        Ask {first} for an update (goes to their WhatsApp too)
+      </label>
+      <Textarea
+        id={`need-update-${taskId}`}
+        rows={2}
+        maxLength={500}
+        value={ask}
+        placeholder="Optional: what do you need to know?"
+        onChange={(e) => setAsk(e.target.value)}
+      />
+      <div className="flex justify-end gap-2">
+        <Button size="sm" variant="ghost" disabled={pending} onClick={() => setOpen(false)}>
+          Cancel
+        </Button>
+        <Button size="sm" disabled={pending} onClick={send}>
+          {pending ? <Loader2 className="animate-spin" /> : <Send />} Send
+        </Button>
+      </div>
+      {note ? <p className="text-xs text-destructive">{note}</p> : null}
     </div>
   );
 }

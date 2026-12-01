@@ -243,7 +243,7 @@ describe("changing tasks", () => {
     );
     await nudgeWorkTask(w.ctx, w.admin, task.id, new Date(now.getTime() + 31 * 60_000));
     const lines = await w.ctx.db.select().from(workTaskMessages).where(eq(workTaskMessages.task_id, task.id));
-    expect(lines.filter((l) => l.body.includes("nudge"))).toHaveLength(2);
+    expect(lines.filter((l) => l.body.includes("asked for an update"))).toHaveLength(2);
   });
 
   it("lets only the giver or an admin delete, and cascades the thread", async () => {

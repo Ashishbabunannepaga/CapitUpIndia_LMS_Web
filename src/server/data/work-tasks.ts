@@ -775,11 +775,27 @@ export async function postTaskMessage(
   if (task.kind === "assigned") {
     const recipients = [task.assignee_id, task.created_by].filter((u): u is string => !!u && u !== actor.id);
     if (recipients.length) {
+      // One unread bell item per person per task. Once that item has gone out
+      // on WhatsApp, the next message replaces it, so the chat carries on there.
       const waiting = await ctx.db
-        .select({ user_id: notifications.user_id })
+        .select({ id: notifications.id, user_id: notifications.user_id, whatsapp_at: notifications.whatsapp_at })
         .from(notifications)
         .where(and(eq(notifications.task_id, id), inArray(notifications.user_id, recipients), isNull(notifications.read_at)));
-      const already = new Set(waiting.map((w) => w.user_id));
+      const relayed = waiting.filter((w) => w.whatsapp_at !== null);
+      if (relayed.length) {
+        writes.push(
+          ctx.db
+            .update(notifications)
+            .set({ read_at: now })
+            .where(
+              inArray(
+                notifications.id,
+                relayed.map((w) => w.id),
+              ),
+            ),
+        );
+      }
+      const already = new Set(waiting.filter((w) => w.whatsapp_at === null).map((w) => w.user_id));
       const fresh = recipients.filter((u) => !already.has(u));
       if (fresh.length) {
         writes.push(
@@ -844,35 +860,59 @@ export async function markTaskRead(ctx: DataContext, actor: Actor, id: number): 
   await ctx.db.batch(writes as [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]]);
 }
 
-/** The giver (or an admin) pokes the assignee: a bell notification and a line in the thread. At most every 30 minutes. */
-export async function nudgeWorkTask(ctx: DataContext, actor: Actor, id: number, now: Date = new Date()): Promise<void> {
+/** Bell (and WhatsApp) title for an update request; the WhatsApp alert is matched on it. */
+export const NEED_UPDATE_PREFIX = "Need update:";
+export const NEED_UPDATE_NOTE_MAX = 500;
+
+/**
+ * "Need update": the giver (or an admin) asks the assignee for an update. It
+ * goes to their bell and, when they have WhatsApp alerts on, to WhatsApp,
+ * where their reply (swiped, or the next message they send) lands back in
+ * this chat. An optional note is posted in the chat too. At most every 30 minutes.
+ */
+export async function nudgeWorkTask(ctx: DataContext, actor: Actor, id: number, now: Date = new Date(), note = ""): Promise<void> {
   const task = await findVisible(ctx, actor, id);
-  if (!taskPermissions(actor, task).nudge) throw new AccessDeniedError("You can't nudge on this task.");
+  if (!taskPermissions(actor, task).nudge) throw new AccessDeniedError("You can't ask for an update on this task.");
+  const ask = note.trim();
+  if (ask.length > NEED_UPDATE_NOTE_MAX) throw new InvalidInputError("Keep the note under 500 characters.");
   if (task.nudged_at && now.getTime() - Date.parse(task.nudged_at) < NUDGE_COOLDOWN_MS) {
-    throw new InvalidInputError("Already nudged in the last 30 minutes.");
+    throw new InvalidInputError("You already asked for an update in the last 30 minutes.");
   }
   const at = now.toISOString();
-  await ctx.db.batch([
+  const writes: BatchItem<"sqlite">[] = [
     ctx.db.update(workTasks).set({ nudged_at: at, last_activity_at: at }).where(eq(workTasks.id, id)),
     ctx.db.insert(workTaskMessages).values({
       task_id: id,
       author_id: actor.id,
       author_name: actor.full_name,
       kind: "system",
-      body: `${actor.full_name} sent a nudge.`,
+      body: `${actor.full_name} asked for an update.`,
+      created_at: at,
     }),
+  ];
+  if (ask) {
+    writes.push(
+      ctx.db.insert(workTaskMessages).values({ task_id: id, author_id: actor.id, author_name: actor.full_name, body: ask, created_at: at }),
+    );
+  }
+  // One open request at a time: an older unread one (or a reply notice) is replaced by this.
+  writes.push(
     ctx.db
-      .insert(notifications)
-      .values(
-        taskNotification(
-          task.assignee_id,
-          id,
-          task.lead_id,
-          `Nudge from ${actor.full_name}: ${task.title}`,
-          `${task.priority} · ${dueText(task.due_at)}`,
-        ),
+      .update(notifications)
+      .set({ read_at: at })
+      .where(and(eq(notifications.user_id, task.assignee_id), eq(notifications.task_id, id), isNull(notifications.read_at))),
+    ctx.db.insert(notifications).values({
+      ...taskNotification(
+        task.assignee_id,
+        id,
+        task.lead_id,
+        `${NEED_UPDATE_PREFIX} ${task.title}`,
+        [`${actor.full_name} asked for an update`, ask ? `"${ask}"` : "", dueText(task.due_at)].filter(Boolean).join(" · "),
       ),
-  ]);
+      created_at: at,
+    }),
+  );
+  await ctx.db.batch(writes as [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]]);
 }
 
 export async function deleteWorkTask(ctx: DataContext, actor: Actor, id: number): Promise<void> {
