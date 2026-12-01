@@ -68,6 +68,9 @@ describe("calendar product names", () => {
   it("names each renewal by its own product, never GMC Health by default", () => {
     expect(calendarProductLabel("Fire or Property", "Corporate")).toBe("Fire");
     expect(calendarProductLabel("Health", "Corporate")).toBe("GMC");
+    // Policy cards show their own cover, so a GPA card is not shown as GMC.
+    expect(calendarProductLabel("Health", "Corporate", "GPA")).toBe("GPA");
+    expect(calendarProductLabel("Health", "Retail", "GPA")).toBe("Health");
     expect(calendarProductLabel("Health", "Retail")).toBe("Health");
     expect(calendarProductLabel("Motor", "Retail")).toBe("Motor");
     expect(calendarProductLabel("Marine", "Corporate")).toBe("Marine");

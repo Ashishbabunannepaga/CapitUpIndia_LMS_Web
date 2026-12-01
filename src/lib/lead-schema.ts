@@ -9,7 +9,9 @@ import {
   LEAD_TYPES,
   LOST_REASONS,
   LOST_STATUS,
+  MAX_NEW_CARDS,
   POLICY_PRODUCTS,
+  coverProduct,
   needsRenewalDate,
 } from "@/lib/domain";
 import { isMobile, MOBILE_DIGITS, toMobileDigits } from "@/lib/mobile";
@@ -95,6 +97,8 @@ export const leadFormSchema = z
   })
   .transform((v) => ({
     ...v,
+    // A known corporate cover (GMC, WC...) files the lead under its product.
+    policy_product: v.policy_product === "Not Specified" && v.business_type === "Corporate" ? (coverProduct(v.sub_product_name) ?? v.policy_product) : v.policy_product,
     premium_inr: v.premium_inr === "" ? null : Number(v.premium_inr),
     lost_reason: v.status === LOST_STATUS ? v.lost_reason : "",
     lost_reason_detail: v.status === LOST_STATUS ? v.lost_reason_detail : "",
@@ -136,6 +140,11 @@ export const LEAD_FORM_FIELDS = [
   "assigned_agent_id",
   "visiting_card_path",
   "confirm_duplicate",
+  // Policy cards added on the form (JSON) and the group of sister companies.
+  "extra_cards",
+  "company_group_id",
+  "company_group_name",
+  "company_group_main",
   // The optional first meeting on the new-lead form (meetingSchema).
   "meeting_title",
   "meeting_date",
@@ -183,3 +192,78 @@ export const contactSchema = z
     email,
   })
   .refine((v) => v.name || v.phone || v.email, { message: "Enter a name, phone or email.", path: ["name"] });
+
+/**
+ * One more policy card typed on the lead form (GPA next to GMC, say). The
+ * company's details come from the form's first card; these are the policy's
+ * own. Sent as JSON in `extra_cards`.
+ */
+export const policyCardSchema = z
+  .object({
+    type: z.enum(LEAD_TYPES as [string, ...string[]]).default("New"),
+    policy_product: z.enum(POLICY_PRODUCTS as [string, ...string[]]).default("Not Specified"),
+    sub_product_name: text(200),
+    renewal_date: z
+      .string()
+      .trim()
+      .refine((v) => v === "" || isValidIsoDate(v), "Use a valid date.")
+      .default(""),
+    status: z.enum(["Prospect", "Quoted", "Follow-up", "Closed Awaiting Policy"]).default("Prospect"),
+    premium_inr: z
+      .string()
+      .trim()
+      .transform(cleanInr)
+      .refine((v) => v === "" || (/^\d+(\.\d{1,2})?$/.test(v) && Number(v) <= 1e11), "Enter the premium in rupees, for example 125000.")
+      .default(""),
+    insurer_name: text(200),
+    policy_number: text(100),
+    relationship_manager: text(200),
+  })
+  .refine((v) => v.sub_product_name !== "" || v.policy_product !== "Not Specified", {
+    message: "Pick the cover or product for this card, or remove the card.",
+    path: ["sub_product_name"],
+  })
+  .refine((v) => !needsRenewalDate(v.type, v.policy_product) || v.renewal_date !== "", {
+    message: "Add this policy's renewal date. Only New cards can leave it empty.",
+    path: ["renewal_date"],
+  })
+  .transform((v) => ({
+    ...v,
+    // A known corporate cover (GPA, WC...) files the card under its product.
+    policy_product: v.policy_product === "Not Specified" ? (coverProduct(v.sub_product_name) ?? v.policy_product) : v.policy_product,
+    premium_inr: v.premium_inr === "" ? null : Number(v.premium_inr),
+    renewal_date: v.renewal_date || null,
+  }));
+
+export type PolicyCardValues = z.output<typeof policyCardSchema>;
+
+/** The extra cards of a lead form, or the first problem as "card N: message". */
+export function parseExtraCards(json: string | undefined): { ok: true; cards: PolicyCardValues[] } | { ok: false; error: string } {
+  if (!json || json === "[]") return { ok: true, cards: [] };
+  let raw: unknown;
+  try {
+    raw = JSON.parse(json);
+  } catch {
+    return { ok: false, error: "The extra policy cards could not be read. Add them again." };
+  }
+  if (!Array.isArray(raw)) return { ok: false, error: "The extra policy cards could not be read. Add them again." };
+  if (raw.length > MAX_NEW_CARDS) return { ok: false, error: `Add at most ${MAX_NEW_CARDS} policy cards at a time.` };
+  const cards: PolicyCardValues[] = [];
+  for (const [i, item] of raw.entries()) {
+    const parsed = policyCardSchema.safeParse(item);
+    if (!parsed.success) return { ok: false, error: `Policy card ${i + 2}: ${parsed.error.issues[0]?.message ?? "check its fields."}` };
+    cards.push(parsed.data);
+  }
+  return { ok: true, cards };
+}
+
+/** The group choice on the lead form: an existing group, a new one by name, or none. */
+export function parseGroupChoice(raw: Record<string, string>): { kind: "keep" } | { kind: "none" } | { kind: "existing"; id: number; main: boolean } | { kind: "new"; name: string; main: boolean } {
+  const choice = raw.company_group_id;
+  const main = raw.company_group_main === "on" || raw.company_group_main === "true";
+  if (choice === undefined) return { kind: "keep" };
+  if (choice === "" || choice === "none") return { kind: "none" };
+  if (choice === "new") return { kind: "new", name: (raw.company_group_name ?? "").trim(), main };
+  const id = Number(choice);
+  return Number.isInteger(id) && id > 0 ? { kind: "existing", id, main } : { kind: "none" };
+}

@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, asc, eq, inArray, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import type { AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 
 import { normalizeCompanyName } from "@/lib/company-name";
@@ -178,12 +178,25 @@ export async function findSimilarLeads(
   } = {},
 ): Promise<SimilarLead[]> {
   const limit = Math.min(Math.max(options.limit ?? 5, 1), 50);
-  const [byName, byContact] = await Promise.all([
-    findSimilarNames(ctx, actor, clientName, { excludeId: options.excludeId, limit }),
-    findContactMatches(ctx, { phones: options.phones, emails: options.emails, excludeId: options.excludeId }, limit),
+  const [byName, byContact, ownCards] = await Promise.all([
+    findSimilarNames(ctx, actor, clientName, { excludeId: options.excludeId, limit: limit + 8 }),
+    findContactMatches(ctx, { phones: options.phones, emails: options.emails, excludeId: options.excludeId }, limit + 8),
+    sameCompanyCards(ctx, options.excludeId ?? null),
   ]);
-  const seen = new Set(byName.map((m) => m.lead_id));
-  return [...byName, ...byContact.filter((m) => !seen.has(m.lead_id))].slice(0, limit + byContact.length);
+  // The lead's own other policy cards (same company, leads.account_id) are not duplicates of it.
+  const named = byName.filter((m) => !ownCards.has(m.lead_id)).slice(0, limit);
+  const seen = new Set(named.map((m) => m.lead_id));
+  const contacts = byContact.filter((m) => !seen.has(m.lead_id) && !ownCards.has(m.lead_id)).slice(0, limit);
+  return [...named, ...contacts];
+}
+
+/** Ids of the other policy cards of this lead's company (empty for a single-card lead). */
+async function sameCompanyCards(ctx: DataContext, leadId: number | null): Promise<Set<number>> {
+  if (leadId === null) return new Set();
+  const rows = await ctx.db.all<{ id: number }>(
+    sql`select c.id from leads c join leads me on me.id = ${leadId} where me.account_id is not null and c.account_id = me.account_id and c.id <> me.id`,
+  );
+  return new Set(rows.map((r) => r.id));
 }
 
 async function findSimilarNames(
@@ -254,17 +267,28 @@ async function findSimilarNames(
     .slice(0, limit);
 }
 
-/** Exact-name duplicate flag and label for a lead with this name. */
+/**
+ * Exact-name duplicate flag and label for a lead with this name. The other
+ * policy cards of the same company (`accountId`, see leads.account_id) are
+ * the same client, never a duplicate of it.
+ */
 export async function duplicateState(
   ctx: DataContext,
   clientName: string,
   excludeId: number | null = null,
+  accountId: number | null = null,
 ): Promise<{ is_duplicate: boolean; duplicate_label: string }> {
   const rows = await ctx.db
     .selectDistinct({ name: profiles.full_name })
     .from(leads)
     .leftJoin(profiles, eq(profiles.id, leads.assigned_agent_id))
-    .where(and(eq(leads.client_name_normalized, normalizeCompanyName(clientName)), ne(leads.id, excludeId ?? -1)));
+    .where(
+      and(
+        eq(leads.client_name_normalized, normalizeCompanyName(clientName)),
+        ne(leads.id, excludeId ?? -1),
+        accountId === null ? undefined : or(isNull(leads.account_id), ne(leads.account_id, accountId)),
+      ),
+    );
   if (rows.length === 0) return { is_duplicate: false, duplicate_label: "" };
   const names = [...new Set(rows.map((r) => r.name ?? "Unassigned"))].sort();
   return { is_duplicate: true, duplicate_label: `Duplicate: Already being processed by agent(s) [${names.join(", ")}]` };
