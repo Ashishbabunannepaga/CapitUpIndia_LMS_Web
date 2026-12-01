@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { PageHeader } from "@/components/app-shell/page-header";
 import { MonthCalendar, type CalendarEntry } from "@/components/calendar/month-calendar";
 import { QuickTaskForm } from "@/components/my-day/my-day-widgets";
+import { StatusReportForm } from "@/components/reports/status-report-form";
 import { isAdmin, requireSession } from "@/lib/auth";
 import { addDays, businessDateOf, startOfBusinessDay, todayInBusinessTz } from "@/lib/dates";
 import { getTeam } from "@/lib/leads";
@@ -76,6 +77,9 @@ export default async function CalendarPage() {
             : "Your renewal due dates, meetings and tasks. Countdown reminders run in the background and arrive in your notifications."
         }
       />
+      <div className="mb-4">
+        <StatusReportForm agents={admin ? team.filter((m) => m.is_active) : undefined} />
+      </div>
       <div className="mb-6 max-w-3xl rounded-2xl border bg-card p-4 shadow-card">
         <h2 className="text-sm font-semibold">Add a meeting or task</h2>
         <p className="mb-3 text-xs text-muted-foreground">

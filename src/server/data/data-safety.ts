@@ -212,13 +212,14 @@ export async function purgeDeletedLeads(ctx: DataContext, at: Date = new Date())
 
 // --- Export log ---------------------------------------------------------------
 
-export type ExportReport = "leads_selected" | "leads_filtered" | "renewal_report" | "monthly_report";
+export type ExportReport = "leads_selected" | "leads_filtered" | "renewal_report" | "monthly_report" | "status_report";
 
 export const EXPORT_LABELS: Record<ExportReport, string> = {
   leads_selected: "Leads (selected)",
   leads_filtered: "Leads (filtered)",
   renewal_report: "Renewal report",
   monthly_report: "Monthly activity report",
+  status_report: "Renewals by status report",
 };
 
 /** Records one Excel export. Called by every download route after the data function let the caller through. */
