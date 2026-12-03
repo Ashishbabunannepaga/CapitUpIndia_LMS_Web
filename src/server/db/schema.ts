@@ -56,6 +56,8 @@ export const EVENT_KINDS = ["task", "meeting"] as const; // Mirrored in src/lib/
 /** Labels agents put on leads; admins filter by them. Mirrored in src/lib/domain.ts. */
 export const LEAD_TAGS = ["Hot", "VIP", "Price sensitive", "Referral", "Cold"] as const;
 /** Where a lead came from (chosen on create; import and card scans set it). Mirrored in src/lib/domain.ts. */
+/** What a group of leads is: sister companies, or a family (company_groups.kind). */
+export const COMPANY_GROUP_KINDS = ["company", "family"] as const;
 export const LEAD_SOURCES = ["WhatsApp", "Referral", "Cold Call", "Walk-in", "Website", "LinkedIn", "Excel Import", "OCR/Card", "Other"] as const;
 /** Why a lead was lost (required when it moves to Closed Lost). Mirrored in src/lib/domain.ts. */
 export const LOST_REASONS = ["Price", "Competitor", "No Response", "Client Deceased", "Not Interested", "Other"] as const;
@@ -340,6 +342,13 @@ export const companyGroups = sqliteTable(
     name: text("name").notNull(),
     name_normalized: text("name_normalized").notNull(),
     main_lead_id: integer("main_lead_id").references((): AnySQLiteColumn => leads.id, { onDelete: "set null" }),
+    /**
+     * "company": sister companies under a parent. "family": relatives (a
+     * retail family, or a family that owns several companies). Checked in
+     * src/server/data/company-groups.ts, not by a CHECK constraint, so adding
+     * it stayed a plain ADD COLUMN (no table rebuild).
+     */
+    kind: text("kind", { enum: COMPANY_GROUP_KINDS }).notNull().default("company"),
     created_by: text("created_by").references(() => profiles.id, { onDelete: "set null" }),
     created_at: createdAt(),
     updated_at: updatedAt(),

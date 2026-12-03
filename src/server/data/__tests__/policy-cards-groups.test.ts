@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
@@ -10,11 +11,14 @@ import {
   getCompanyGroup,
   listCompanyGroups,
   renameCompanyGroup,
+  setCompanyGroupKind,
+  setCompanyGroupMain,
   setLeadCompanyGroup,
 } from "../company-groups";
 import { AccessDeniedError } from "../errors";
 import { findSimilarLeads } from "../duplicates";
 import { addLeadContact, addPolicyCard, assignLead, createLead, getLead, linkPolicyCards, listLeads, listPolicyCards, updateLead } from "../leads";
+import { freshD1 } from "@/server/db/test-d1";
 import { testWorld } from "./helpers";
 
 // One company, several policies (GMC + GPA as cards of one lead), and groups
@@ -176,5 +180,87 @@ describe("groups of sister companies", () => {
 
   it("refuses a group that does not exist", async () => {
     await expect(createLead(w.ctx, w.amit, { client_name: "Ghost Group Co", company_group_id: 999999 })).rejects.toThrow(/no longer exists/);
+  });
+});
+
+describe("families", () => {
+  it("starts a group as a family or a group of companies, and keeps an existing group's kind", async () => {
+    const family = await ensureCompanyGroup(w.ctx, w.amit, "Reddygari family", "family");
+    expect((await getCompanyGroup(w.ctx, w.amit, family))!.kind).toBe("family");
+    // Picking the same name again (from a corporate form, say) does not turn it into a company group.
+    expect(await ensureCompanyGroup(w.ctx, w.neha, "reddygari family", "company")).toBe(family);
+    expect((await listCompanyGroups(w.ctx, w.neha)).find((g) => g.id === family)?.kind).toBe("family");
+    expect((await getCompanyGroup(w.ctx, w.amit, await ensureCompanyGroup(w.ctx, w.amit, "Plain Holdings")))!.kind).toBe("company");
+    // An unknown kind (a tampered form) falls back to a group of companies.
+    expect((await getCompanyGroup(w.ctx, w.amit, await ensureCompanyGroup(w.ctx, w.amit, "Odd Group", "tribe")))!.kind).toBe("company");
+  });
+
+  it("lets only an admin or the creator change the kind", async () => {
+    const groupId = await ensureCompanyGroup(w.ctx, w.amit, "Vantari family", "company");
+    await expect(setCompanyGroupKind(w.ctx, w.neha, groupId, "family")).rejects.toBeInstanceOf(AccessDeniedError);
+    await expect(setCompanyGroupKind(w.ctx, w.amit, groupId, "clan")).rejects.toThrow(/family/);
+    await setCompanyGroupKind(w.ctx, w.amit, groupId, "family");
+    expect((await getCompanyGroup(w.ctx, w.amit, groupId))!.kind).toBe("family");
+    await setCompanyGroupKind(w.ctx, w.admin, groupId, "company");
+    expect((await getCompanyGroup(w.ctx, w.admin, groupId))!.kind).toBe("company");
+    const audit = await w.d1
+      .prepare(`select count(*) n from audit_logs where table_name = 'company_groups' and record_id = ? and action = 'UPDATE' and new_data like '%kind%'`)
+      .bind(String(groupId))
+      .first<{ n: number }>();
+    expect(audit?.n).toBe(2);
+  });
+
+  it("makes a member the head: the creator, an admin or that member's owner, but only for a member", async () => {
+    const groupId = await ensureCompanyGroup(w.ctx, w.amit, "Akkala family", "family");
+    const father = await createLead(w.ctx, w.amit, { client_name: "Akkala Ravi", business_type: "Retail", company_group_id: groupId });
+    const son = await createLead(w.ctx, w.neha, { client_name: "Akkala Kiran", business_type: "Retail", company_group_id: groupId });
+    const outsider = await createLead(w.ctx, w.neha, { client_name: "Someone Else", business_type: "Retail" });
+
+    await setCompanyGroupMain(w.ctx, w.amit, groupId, father);
+    expect((await getCompanyGroup(w.ctx, w.amit, groupId))!.main_lead_id).toBe(father);
+    // Neha did not make the group, but Kiran is hers.
+    await setCompanyGroupMain(w.ctx, w.neha, groupId, son);
+    expect((await getCompanyGroup(w.ctx, w.neha, groupId))!.main_lead_id).toBe(son);
+    // Not someone else's member, and not a lead outside the group.
+    const third = await ensureCompanyGroup(w.ctx, w.admin, "Admin family", "family");
+    const amitMember = await createLead(w.ctx, w.amit, { client_name: "Admin Fam Amit", business_type: "Retail", company_group_id: third });
+    await expect(setCompanyGroupMain(w.ctx, w.neha, third, amitMember)).rejects.toBeInstanceOf(AccessDeniedError);
+    await expect(setCompanyGroupMain(w.ctx, w.amit, groupId, outsider)).rejects.toThrow(/not in this group/);
+    // Clearing the head is for the creator or an admin.
+    await expect(setCompanyGroupMain(w.ctx, w.neha, groupId, null)).rejects.toBeInstanceOf(AccessDeniedError);
+    await setCompanyGroupMain(w.ctx, w.amit, groupId, null);
+    expect((await getCompanyGroup(w.ctx, w.amit, groupId))!.main_lead_id).toBeNull();
+
+    // Removing the head from the family clears the head.
+    await setCompanyGroupMain(w.ctx, w.admin, groupId, father);
+    await setLeadCompanyGroup(w.ctx, w.amit, father, null);
+    const view = (await getCompanyGroup(w.ctx, w.amit, groupId))!;
+    expect(view.main_lead_id).toBeNull();
+    expect(view.members.map((m) => m.lead_id)).toEqual([son]);
+  });
+
+  it("migration 0027 marks existing groups named '... family' as families", async () => {
+    const { db, dispose } = await freshD1({ stopBefore: "0027" });
+    try {
+      const stamp = "2026-12-03T00:00:00.000Z";
+      for (const name of ["Reddygari family", "Maithri Group", "Family Foods Pvt Ltd"]) {
+        await db
+          .prepare("insert into company_groups (name, name_normalized, created_at, updated_at) values (?, ?, ?, ?)")
+          .bind(name, name.toLowerCase(), stamp, stamp)
+          .run();
+      }
+      const sqlText = readFileSync("migrations/0027_company_group_kind.sql", "utf8");
+      for (const statement of sqlText.split("--> statement-breakpoint")) {
+        if (statement.trim()) await db.prepare(statement).run();
+      }
+      const rows = await db.prepare("select name, kind from company_groups order by id").all<{ name: string; kind: string }>();
+      expect(rows.results.map((r) => [r.name, r.kind])).toEqual([
+        ["Reddygari family", "family"],
+        ["Maithri Group", "company"],
+        ["Family Foods Pvt Ltd", "company"],
+      ]);
+    } finally {
+      await dispose();
+    }
   });
 });
