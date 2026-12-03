@@ -41,7 +41,7 @@ import { safeAction } from "@/lib/safe-action";
 import { cn } from "@/lib/utils";
 
 type Agent = { id: string; full_name: string };
-type GroupChoice = { id: number; name: string; companies: number };
+type GroupChoice = { id: number; name: string; kind?: "company" | "family"; companies: number };
 /** Another policy card of the same company, shown on the edit form. */
 type SiblingCard = { id: number; policy_product: string; sub_product_name: string; status: string; renewal_date: string | null; visible: boolean };
 
@@ -832,10 +832,14 @@ export function LeadForm({
           ) : null}
           <div className="grid gap-4 md:col-span-2 md:grid-cols-2 xl:col-span-3 xl:grid-cols-3">
             <Field
-              label="Group of companies (optional)"
+              label={corporate ? "Group of companies (optional)" : "Family (optional)"}
               name="company_group_id"
               error={errors.company_group_id}
-              hint="Sister companies under one parent, e.g. Nivaas and Essen under Navanavami Consulting."
+              hint={
+                corporate
+                  ? "Sister companies under one parent, e.g. Nivaas and Essen under Navanavami Consulting."
+                  : "Family members insured with us, under the head of the family, e.g. Reddygari family."
+              }
             >
               <NativeSelect
                 id="company_group_id"
@@ -846,7 +850,7 @@ export function LeadForm({
                 <option value="">Not in a group</option>
                 {groups.map((g) => (
                   <option key={g.id} value={String(g.id)}>
-                    {g.name} ({g.companies} {g.companies === 1 ? "company" : "companies"})
+                    {g.name} ({g.companies} {g.kind === "family" ? (g.companies === 1 ? "member" : "members") : g.companies === 1 ? "company" : "companies"})
                   </option>
                 ))}
                 <option value="new">+ New group…</option>

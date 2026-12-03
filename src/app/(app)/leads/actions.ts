@@ -155,7 +155,7 @@ export async function createLead(_prev: LeadFormState, formData: FormData): Prom
   let id: number;
   let groupId: number | null = null;
   try {
-    groupId = group.kind === "existing" ? group.id : group.kind === "new" ? await groupData.ensureCompanyGroup(ctx, actor, group.name) : null;
+    groupId = group.kind === "existing" ? group.id : group.kind === "new" ? await groupData.ensureCompanyGroup(ctx, actor, group.name, values.business_type === "Retail" ? "family" : "company") : null;
     id = await leadData.createLead(ctx, actor, {
       ...toRow(values),
       company_group_id: groupId,
@@ -246,7 +246,7 @@ export async function updateLead(leadId: number, _prev: LeadFormState, formData:
       { expectedUpdatedAt: expectedVersion(formData) },
     );
     if (group.kind !== "keep") {
-      const groupId = group.kind === "existing" ? group.id : group.kind === "new" ? await groupData.ensureCompanyGroup(ctx, actor, group.name) : null;
+      const groupId = group.kind === "existing" ? group.id : group.kind === "new" ? await groupData.ensureCompanyGroup(ctx, actor, group.name, values.business_type === "Retail" ? "family" : "company") : null;
       const main = group.kind !== "none" && group.main;
       if (groupId !== current.company_group_id || main) await groupData.setLeadCompanyGroup(ctx, actor, leadId, groupId, { main });
     }
@@ -506,15 +506,39 @@ export async function linkAsPolicyCard(leadId: number, otherLeadId: number): Pro
 }
 
 /** Puts the lead's company into a group of sister companies (existing id or a new name), or takes it out. */
-export async function setCompanyGroup(leadId: number, choice: { groupId?: number | null; newName?: string; main?: boolean }): Promise<ActionResult> {
+export async function setCompanyGroup(
+  leadId: number,
+  choice: { groupId?: number | null; newName?: string; newKind?: string; main?: boolean },
+): Promise<ActionResult> {
   return run(async ({ ctx, actor }) => {
-    const groupId = choice.newName ? await groupData.ensureCompanyGroup(ctx, actor, choice.newName) : (choice.groupId ?? null);
+    const groupId = choice.newName ? await groupData.ensureCompanyGroup(ctx, actor, choice.newName, choice.newKind) : (choice.groupId ?? null);
     await groupData.setLeadCompanyGroup(ctx, actor, Number(leadId), groupId, { main: Boolean(choice.main) && groupId !== null });
   });
 }
 
 export async function renameCompanyGroup(groupId: number, name: string): Promise<ActionResult> {
   return run(({ ctx, actor }) => groupData.renameCompanyGroup(ctx, actor, Number(groupId), name));
+}
+
+export async function setCompanyGroupKind(groupId: number, kind: string): Promise<ActionResult> {
+  return run(({ ctx, actor }) => groupData.setCompanyGroupKind(ctx, actor, Number(groupId), kind));
+}
+
+/** Makes this lead's company the group's main one; null clears it. */
+export async function setCompanyGroupMain(groupId: number, leadId: number | null): Promise<ActionResult> {
+  return run(({ ctx, actor }) => groupData.setCompanyGroupMain(ctx, actor, Number(groupId), leadId === null ? null : Number(leadId)));
+}
+
+/** Puts another lead (with all its policy cards) into the group, or takes one out (groupId null). */
+export async function moveLeadToGroup(leadId: number, groupId: number | null): Promise<ActionResult> {
+  return run(({ ctx, actor }) => groupData.setLeadCompanyGroup(ctx, actor, Number(leadId), groupId === null ? null : Number(groupId)));
+}
+
+/** Leads the caller may group, by name, for "Add a member". */
+export async function findLeadsToGroup(query: string): Promise<leadData.LeadChoice[]> {
+  const session = await getSession();
+  if (!session) return [];
+  return leadData.pickLeads(session.ctx, session.actor, String(query ?? ""));
 }
 
 export async function deleteCompanyGroup(groupId: number): Promise<ActionResult> {

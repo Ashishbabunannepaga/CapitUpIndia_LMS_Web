@@ -5,15 +5,16 @@ import type { BatchItem } from "drizzle-orm/batch";
 
 import { normalizeCompanyName } from "@/lib/company-name";
 
-import { companyGroups, leads, profiles } from "../db/schema";
+import { COMPANY_GROUP_KINDS, companyGroups, leads, profiles } from "../db/schema";
 import { isAdmin, type Actor } from "./actor";
 import { auditInsert } from "./audit";
 import type { DataContext } from "./context";
 import { AccessDeniedError, InvalidInputError } from "./errors";
 import { leadChangeStatements, runLeadBatch } from "./leads";
 
-// Groups of sister companies: Navami Ventures, Nivaas, Essen and Susan under
-// Navanavami Consulting. A group is a name (and, when the parent company is
+// Groups of sister companies (Navami Ventures, Nivaas, Essen and Susan under
+// Navanavami Consulting) and families (relatives who each hold policies, or a
+// family that owns several companies: kind "family"). A group is a name (and, when the parent company is
 // in the CRM too, its lead as the main company); companies join it through
 // leads.company_group_id, with all their policy cards. Anyone can create a
 // group or put a lead they may edit into one, so agents can group while
@@ -21,9 +22,16 @@ import { leadChangeStatements, runLeadBatch } from "./leads";
 // from a list); a member company someone else handles shows only its name
 // and owner, as duplicate warnings do.
 
-const NOT_FOUND = "That group of companies no longer exists.";
+const NOT_FOUND = "That group no longer exists.";
 
-export type CompanyGroupChoice = { id: number; name: string; companies: number };
+export type CompanyGroupKind = (typeof COMPANY_GROUP_KINDS)[number];
+
+/** "company" unless the value is exactly one of the kinds. */
+export function parseGroupKind(value: unknown): CompanyGroupKind {
+  return (COMPANY_GROUP_KINDS as readonly unknown[]).includes(value) ? (value as CompanyGroupKind) : "company";
+}
+
+export type CompanyGroupChoice = { id: number; name: string; kind: CompanyGroupKind; companies: number };
 
 export type CompanyGroupMember = {
   lead_id: number;
@@ -42,6 +50,7 @@ export type CompanyGroupMember = {
 export type CompanyGroupView = {
   id: number;
   name: string;
+  kind: CompanyGroupKind;
   main_lead_id: number | null;
   can_manage: boolean;
   members: CompanyGroupMember[];
@@ -61,6 +70,7 @@ export async function listCompanyGroups(ctx: DataContext, actor: Actor): Promise
     .select({
       id: companyGroups.id,
       name: companyGroups.name,
+      kind: companyGroups.kind,
       companies: sql<number>`(select count(distinct coalesce(l.account_id, l.id)) from leads l where l.company_group_id = company_groups.id)`,
     })
     .from(companyGroups)
@@ -68,14 +78,18 @@ export async function listCompanyGroups(ctx: DataContext, actor: Actor): Promise
   return rows.map((r) => ({ ...r, companies: Number(r.companies) }));
 }
 
-/** The group with this name (ignoring case and "Pvt Ltd"-style endings), created if it is new. Returns its id. */
-export async function ensureCompanyGroup(ctx: DataContext, actor: Actor, name: unknown): Promise<number> {
+/**
+ * The group with this name (ignoring case and "Pvt Ltd"-style endings),
+ * created if it is new, as a group of companies or a family. An existing
+ * group keeps its kind. Returns its id.
+ */
+export async function ensureCompanyGroup(ctx: DataContext, actor: Actor, name: unknown, kind: unknown = "company"): Promise<number> {
   const clean = tidyName(name);
   const normalized = normalizeCompanyName(clean) || clean.toLowerCase();
   const existing = await ctx.db.query.companyGroups.findFirst({ where: eq(companyGroups.name_normalized, normalized) });
   if (existing) return existing.id;
   const stamp = new Date().toISOString();
-  const row = { name: clean, name_normalized: normalized, created_by: actor.id, created_at: stamp, updated_at: stamp };
+  const row = { name: clean, name_normalized: normalized, kind: parseGroupKind(kind), created_by: actor.id, created_at: stamp, updated_at: stamp };
   const [inserted] = await ctx.db.batch([
     ctx.db.insert(companyGroups).values(row).onConflictDoNothing().returning({ id: companyGroups.id }),
     auditInsert(ctx, actor, "company_groups", sql`(select cast(id as text) from company_groups where name_normalized = ${normalized})`, "INSERT", null, row),
@@ -159,6 +173,7 @@ export async function getCompanyGroup(ctx: DataContext, actor: Actor, groupId: n
   return {
     id: group.id,
     name: group.name,
+    kind: group.kind,
     main_lead_id: group.main_lead_id,
     can_manage: admin || group.created_by === actor.id,
     members: rows.map((r) => {
@@ -178,10 +193,14 @@ export async function getCompanyGroup(ctx: DataContext, actor: Actor, groupId: n
   };
 }
 
+function assertCanManage(actor: Actor, group: { created_by: string | null }, what: string): void {
+  if (!isAdmin(actor) && group.created_by !== actor.id) throw new AccessDeniedError(`Only an admin or the person who made this group can ${what}.`);
+}
+
 /** Renames a group (admins, or whoever created it). */
 export async function renameCompanyGroup(ctx: DataContext, actor: Actor, groupId: number, name: unknown): Promise<void> {
   const group = await findGroup(ctx, groupId);
-  if (!isAdmin(actor) && group.created_by !== actor.id) throw new AccessDeniedError("Only an admin or the person who made this group can rename it.");
+  assertCanManage(actor, group, "rename it");
   const clean = tidyName(name);
   const normalized = normalizeCompanyName(clean) || clean.toLowerCase();
   const [{ n }] = await ctx.db
@@ -192,6 +211,47 @@ export async function renameCompanyGroup(ctx: DataContext, actor: Actor, groupId
   await ctx.db.batch([
     ctx.db.update(companyGroups).set({ name: clean, name_normalized: normalized, updated_at: new Date().toISOString() }).where(eq(companyGroups.id, group.id)),
     auditInsert(ctx, actor, "company_groups", group.id, "UPDATE", { name: group.name }, { name: clean }),
+  ]);
+}
+
+/** Makes a group a family or a group of companies (admins, or whoever created it). */
+export async function setCompanyGroupKind(ctx: DataContext, actor: Actor, groupId: number, kind: unknown): Promise<void> {
+  const group = await findGroup(ctx, groupId);
+  assertCanManage(actor, group, "change it");
+  if (!(COMPANY_GROUP_KINDS as readonly unknown[]).includes(kind)) throw new InvalidInputError("Pick a group of companies or a family.");
+  const next = kind as CompanyGroupKind;
+  if (next === group.kind) return;
+  await ctx.db.batch([
+    ctx.db.update(companyGroups).set({ kind: next, updated_at: new Date().toISOString() }).where(eq(companyGroups.id, group.id)),
+    auditInsert(ctx, actor, "company_groups", group.id, "UPDATE", { kind: group.kind }, { kind: next }),
+  ]);
+}
+
+/**
+ * Makes the lead's company the group's main one (the parent company, or the
+ * head of the family), or clears the main company when `leadId` is null.
+ * Admins, whoever created the group, or the agent who handles that lead.
+ */
+export async function setCompanyGroupMain(ctx: DataContext, actor: Actor, groupId: number, leadId: number | null): Promise<void> {
+  const group = await findGroup(ctx, groupId);
+  if (leadId === null) {
+    assertCanManage(actor, group, "change its main member");
+    if (group.main_lead_id === null) return;
+    await ctx.db.batch([
+      ctx.db.update(companyGroups).set({ main_lead_id: null, updated_at: new Date().toISOString() }).where(eq(companyGroups.id, group.id)),
+      auditInsert(ctx, actor, "company_groups", group.id, "UPDATE", { main_lead_id: group.main_lead_id }, { main_lead_id: null }),
+    ]);
+    return;
+  }
+  const lead = await ctx.db.query.leads.findFirst({ where: and(eq(leads.id, leadId), eq(leads.company_group_id, group.id)) });
+  if (!lead) throw new InvalidInputError("That lead is not in this group.");
+  if (!isAdmin(actor) && group.created_by !== actor.id && lead.assigned_agent_id !== actor.id) {
+    throw new AccessDeniedError("Only an admin, the person who made this group or the lead's owner can make it the main one.");
+  }
+  if (group.main_lead_id === lead.id) return;
+  await ctx.db.batch([
+    ctx.db.update(companyGroups).set({ main_lead_id: lead.id, updated_at: new Date().toISOString() }).where(eq(companyGroups.id, group.id)),
+    auditInsert(ctx, actor, "company_groups", group.id, "UPDATE", { main_lead_id: group.main_lead_id }, { main_lead_id: lead.id }),
   ]);
 }
 

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { LeadLink } from "@/components/leads/lead-link";
 import { notFound } from "next/navigation";
-import { AlertTriangle, ArrowLeft, CalendarClock, CheckCircle2, Layers, Mail, MessageCircle, Pencil, Phone, Plus } from "lucide-react";
+import { AlertTriangle, ArrowLeft, CalendarClock, CheckCircle2, Mail, MessageCircle, Pencil, Phone, Plus } from "lucide-react";
 
 import { DuplicateBadge, RenewalDate } from "@/components/leads/lead-badges";
 import {
@@ -39,7 +39,7 @@ import { cn } from "@/lib/utils";
 import { leadHistory } from "@/server/data/history";
 import { getCompanyGroup, listCompanyGroups } from "@/server/data/company-groups";
 import { listPolicyCards } from "@/server/data/leads";
-import { CompanyGroupEditor, LinkPolicyCardButton } from "@/components/leads/company-panels";
+import { CompanyGroupEditor, GroupManager, LinkPolicyCardButton } from "@/components/leads/company-panels";
 import { STATUS_STYLES } from "@/lib/domain";
 
 export const metadata: Metadata = { title: "Lead" };
@@ -209,12 +209,8 @@ export default async function LeadPage({ params, searchParams }: PageProps<"/lea
     lead.company_group_id ? getCompanyGroup(ctx, profile, lead.company_group_id) : null,
   ]);
   const cardIds = new Set(cards.map((c) => c.id));
-  // Sister companies of the group, one entry per company (its cards together).
-  const sisters = new Map<number, NonNullable<typeof group>["members"]>();
-  for (const member of group?.members ?? []) {
-    if (cardIds.has(member.lead_id)) continue;
-    sisters.set(member.company_key, [...(sisters.get(member.company_key) ?? []), member]);
-  }
+  // Retail clients group into families; corporate ones into groups of companies.
+  const groupKindFor: "family" | "company" = lead.business_type === "Retail" ? "family" : "company";
   // Served by ./card/route.ts, which checks access again. The card's file name
   // in the URL makes a replaced card a new URL, so caching stays safe.
   const cardVersion = lead.visiting_card_path?.split("/").pop()?.split(".")[0];
@@ -524,69 +520,37 @@ export default async function LeadPage({ params, searchParams }: PageProps<"/lea
               </Panel>
 
               <Panel
-                title={group ? `Group: ${group.name}` : "Group of companies"}
+                title={group ? `${group.kind === "family" ? "Family" : "Group"}: ${group.name}` : "Family or group"}
                 actions={
                   group ? (
                     <Button asChild size="sm" variant="outline">
                       <Link href={`/leads/new?mode=manual&group=${group.id}`}>
                         <Plus />
-                        Add a sister company
+                        {group.kind === "family" ? "Add a new member" : "Add a sister company"}
                       </Link>
                     </Button>
                   ) : null
                 }
               >
                 {group ? (
-                  <div className="space-y-3 text-sm">
-                    <p className="text-muted-foreground">
-                      {group.main_lead_id && cardIds.has(group.main_lead_id)
-                        ? "This is the main (parent) company of the group."
-                        : group.main_lead_id
-                          ? `Main company: ${group.members.find((m) => m.lead_id === group.main_lead_id)?.client_name ?? "not in the CRM"}.`
-                          : "No main company chosen yet."}
-                    </p>
-                    {sisters.size > 0 ? (
-                      <ul className="divide-y rounded-lg border">
-                        {[...sisters.values()].map((members) => {
-                          const first = members[0];
-                          return (
-                            <li key={first.company_key} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-                              <span className="flex items-center gap-2">
-                                <Layers className="size-4 text-muted-foreground" />
-                                {first.visible ? (
-                                  <LeadLink href={`/leads/${first.lead_id}`} className="font-medium hover:text-primary hover:underline">
-                                    {first.client_name}
-                                  </LeadLink>
-                                ) : (
-                                  <span className="font-medium">{first.client_name}</span>
-                                )}
-                                {group.main_lead_id && members.some((m) => m.lead_id === group.main_lead_id) ? (
-                                  <Badge variant="secondary">Main</Badge>
-                                ) : null}
-                              </span>
-                              <span className="text-xs text-muted-foreground">
-                                {members.map((m) => m.sub_product_name || m.policy_product).join(", ")} · {first.assigned_agent_name}
-                              </span>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    ) : (
-                      <p className="text-muted-foreground">No sister companies in this group yet.</p>
-                    )}
+                  <div className="space-y-4">
+                    <GroupManager group={group} currentCardIds={[...cardIds]} isAdmin={admin} />
                     <CompanyGroupEditor
                       leadId={lead.id}
                       groups={groupChoices}
                       currentGroupId={lead.company_group_id}
                       isMain={Boolean(group.main_lead_id && cardIds.has(group.main_lead_id))}
+                      defaultKind={groupKindFor}
                     />
                   </div>
                 ) : (
                   <div className="space-y-3 text-sm">
                     <p className="text-muted-foreground">
-                      Part of a family of companies? Group sister companies under their parent so the team sees the whole account.
+                      {groupKindFor === "family"
+                        ? "Family members insured with us? Group them under the head of the family so the team sees every policy together."
+                        : "Part of a family of companies? Group sister companies under their parent so the team sees the whole account."}
                     </p>
-                    <CompanyGroupEditor leadId={lead.id} groups={groupChoices} currentGroupId={null} isMain={false} />
+                    <CompanyGroupEditor leadId={lead.id} groups={groupChoices} currentGroupId={null} isMain={false} defaultKind={groupKindFor} />
                   </div>
                 )}
               </Panel>
