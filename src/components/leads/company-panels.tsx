@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Crown, Layers, Link2, Loader2, Pencil, Search, Trash2, UserMinus, Users } from "lucide-react";
+import { Crown, Layers, Link2, Loader2, Pencil, Trash2, UserMinus, Users } from "lucide-react";
 
 import {
   deleteCompanyGroup,
@@ -14,6 +14,7 @@ import {
   setCompanyGroupKind,
   setCompanyGroupMain,
 } from "@/app/(app)/leads/actions";
+import { LeadTypeahead } from "@/components/leads/lead-typeahead";
 import { LeadLink } from "@/components/leads/lead-link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -216,8 +217,6 @@ export function GroupManager({
   const { pending, error, act } = useGroupAction();
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState(group.name);
-  const [query, setQuery] = useState("");
-  const [results, setResults] = useState<{ id: number; client_name: string }[] | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const current = new Set(currentCardIds);
   const memberWord = group.kind === "family" ? "member" : "company";
@@ -230,13 +229,6 @@ export function GroupManager({
     return main(a) - main(b) || a[0].client_name.localeCompare(b[0].client_name);
   });
   const inGroup = new Set(group.members.map((m) => m.lead_id));
-
-  async function search() {
-    const term = query.trim();
-    if (!term) return;
-    const found = await findLeadsToGroup(term);
-    setResults(found.filter((f) => !inGroup.has(f.id)));
-  }
 
   return (
     <div className="space-y-3 text-sm">
@@ -328,52 +320,14 @@ export function GroupManager({
 
       <div className="space-y-2 rounded-lg border bg-muted/30 p-3">
         <p className="text-xs font-medium text-muted-foreground">Add an existing client to this {group.kind === "family" ? "family" : "group"}</p>
-        <div className="flex gap-2">
-          <Input
-            aria-label="Search clients to add"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                void search();
-              }
-            }}
-            placeholder="Type a name"
-          />
-          <Button type="button" size="sm" variant="outline" onClick={() => void search()}>
-            <Search />
-            Find
-          </Button>
-        </div>
-        {results ? (
-          results.length === 0 ? (
-            <p className="text-xs text-muted-foreground">No other clients you handle match that name.</p>
-          ) : (
-            <ul className="divide-y rounded-md border bg-background">
-              {results.map((r) => (
-                <li key={r.id} className="flex items-center justify-between gap-2 px-2 py-1.5">
-                  <span className="truncate">{r.client_name}</span>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="h-7 text-xs"
-                    disabled={pending}
-                    onClick={() =>
-                      act(
-                        () => moveLeadToGroup(r.id, group.id),
-                        () => setResults((rs) => rs?.filter((x) => x.id !== r.id) ?? null),
-                      )
-                    }
-                  >
-                    Add
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          )
-        ) : null}
+        <LeadTypeahead
+          label="Search clients to add"
+          search={findLeadsToGroup}
+          exclude={inGroup}
+          disabled={pending}
+          onPick={(choice) => act(() => moveLeadToGroup(choice.id, group.id))}
+        />
+        <p className="text-xs text-muted-foreground">Pick a name from the list to add it. A client already in another group moves here.</p>
       </div>
 
       {group.can_manage ? (

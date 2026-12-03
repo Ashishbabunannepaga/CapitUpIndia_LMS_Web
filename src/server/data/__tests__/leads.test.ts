@@ -589,6 +589,14 @@ describe("tasks", () => {
     expect(await pickLeads(w.ctx, w.amit, "  ")).toEqual([]);
     expect(await pickLeads(w.ctx, w.amit, "100%_")).toEqual([]);
   });
+
+  it("lead picker puts names starting with the typed letters first and says what each lead is", async () => {
+    await createLead(w.ctx, w.amit, { client_name: "Aaron Zest Traders", business_type: "Corporate" });
+    await createLead(w.ctx, w.amit, { client_name: "Zest Motors", business_type: "Retail", policy_product: "Motor" });
+    const found = await pickLeads(w.ctx, w.amit, "zest");
+    expect(found.map((l) => l.client_name)).toEqual(["Zest Motors", "Aaron Zest Traders"]);
+    expect([found[0].business_type, found[0].product, found[0].group_name]).toEqual(["Retail", "Motor", null]);
+  });
 });
 
 describe("policy product", () => {

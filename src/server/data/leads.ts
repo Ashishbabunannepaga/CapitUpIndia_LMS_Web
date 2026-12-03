@@ -599,20 +599,40 @@ export async function listLeads(
   return { leads: withNames(shaped, team), truncated };
 }
 
-export type LeadChoice = { id: number; client_name: string };
+export type LeadChoice = {
+  id: number;
+  client_name: string;
+  /** For telling look-alike names apart in a picker. */
+  business_type?: string;
+  product?: string;
+  group_name?: string | null;
+};
 
 /**
  * Leads the caller can see whose company name contains `query`, for linking
- * a task or meeting to a lead. Agents only find their own.
+ * a task or meeting to a lead or picking a client as you type. Names that
+ * start with what was typed come first. Agents only find their own.
  */
 export async function pickLeads(ctx: DataContext, actor: Actor, query: string, limit = 8): Promise<LeadChoice[]> {
   const term = query.trim().slice(0, 100);
   if (!term) return [];
+  const escaped = escapeLike(term);
   return ctx.db
-    .select({ id: leads.id, client_name: leads.client_name })
+    .select({
+      id: leads.id,
+      client_name: leads.client_name,
+      business_type: leads.business_type,
+      product: sql<string>`coalesce(nullif(${leads.sub_product_name}, ''), ${leads.policy_product})`,
+      group_name: companyGroups.name,
+    })
     .from(leads)
-    .where(and(scope(actor), sql`${leads.client_name} like ${`%${escapeLike(term)}%`} escape '\\'`))
-    .orderBy(asc(leads.client_name_normalized), asc(leads.id))
+    .leftJoin(companyGroups, eq(companyGroups.id, leads.company_group_id))
+    .where(and(scope(actor), sql`${leads.client_name} like ${`%${escaped}%`} escape '\\'`))
+    .orderBy(
+      sql`case when ${leads.client_name} like ${`${escaped}%`} escape '\\' then 0 else 1 end`,
+      asc(leads.client_name_normalized),
+      asc(leads.id),
+    )
     .limit(Math.min(Math.max(limit, 1), 20));
 }
 
