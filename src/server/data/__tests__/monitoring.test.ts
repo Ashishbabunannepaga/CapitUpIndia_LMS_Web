@@ -4,7 +4,7 @@ vi.mock("server-only", () => ({}));
 
 import { alertSender, configuredChannels, healthUrl, probeSite } from "../../monitoring/alerts";
 import { recordFailedRequest } from "../../../worker/errors";
-import { message as jobErrorText, runScheduled } from "../../../worker/scheduled";
+import { D1_BUSY_RETRY_MS, isD1ImportBusy, message as jobErrorText, runJob, runScheduled } from "../../../worker/scheduled";
 import { AccessDeniedError } from "../errors";
 import {
   BROWSER_ERROR_ALERT,
@@ -304,5 +304,52 @@ describe("job error text", () => {
     expect(text.length).toBeLessThan(200);
     expect(jobErrorText(new Error("plain"))).toBe("plain");
     expect(jobErrorText("str")).toBe("str");
+  });
+
+  it("keeps every reason when the cause has its own cause", () => {
+    const d1 = new Error("D1_ERROR: Currently processing a long-running import.", { cause: new Error("SQLITE_BUSY") });
+    const text = jobErrorText(new Error("Failed query: select 1", { cause: d1 }));
+    expect(text).toBe("D1_ERROR: Currently processing a long-running import.: SQLITE_BUSY (Failed query: select 1...)");
+    expect(jobErrorText(new Error("", { cause: { code: 7 } }))).toBe('{"code":7}');
+    expect(jobErrorText(new Error(""))).toBe("Error");
+  });
+});
+
+describe("background job runner", () => {
+  const busy = () => new Error("Failed query: select 1", { cause: new Error("D1_ERROR: Currently processing a long-running import.") });
+  const jobErrors = async () => (await w.d1.prepare("select path, message from app_errors where source = 'job'").all()).results;
+
+  it("retries once when D1 is busy with an import, then succeeds without an alert", async () => {
+    const waits: number[] = [];
+    let calls = 0;
+    await runJob(w.ctx, new Date(), { label: "WhatsApp alerts", path: "WhatsApp alerts", sleep: async (ms) => void waits.push(ms) }, async () => {
+      if (++calls === 1) throw busy();
+    });
+    expect(calls).toBe(2);
+    expect(waits).toEqual([D1_BUSY_RETRY_MS]);
+    expect(await jobErrors()).toEqual([]);
+  });
+
+  it("skips quietly when D1 is still busy after the retry", async () => {
+    let calls = 0;
+    await runJob(w.ctx, new Date(), { label: "WhatsApp alerts", path: "WhatsApp alerts", sleep: noSleep }, async () => {
+      calls++;
+      throw busy();
+    });
+    expect(calls).toBe(2);
+    expect(isD1ImportBusy(busy())).toBe(true);
+    expect(await jobErrors()).toEqual([]);
+  });
+
+  it("records any other failure once, with the real D1 reason", async () => {
+    let calls = 0;
+    await runJob(w.ctx, new Date(), { label: "WhatsApp alerts", path: "WhatsApp alerts", sleep: noSleep }, async () => {
+      calls++;
+      throw new Error("Failed query: update notifications", { cause: new Error("D1_ERROR: no such column: whatsapp_at") });
+    });
+    expect(calls).toBe(1);
+    expect(await jobErrors()).toEqual([
+      { path: "WhatsApp alerts", message: "D1_ERROR: no such column: whatsapp_at (Failed query: update notifications...)" },
+    ]);
   });
 });
