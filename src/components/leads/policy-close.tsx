@@ -162,7 +162,7 @@ export function PolicyCloseDialog({
     <Dialog.Root open={open} onOpenChange={(next) => (next ? null : close())}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 animate-in bg-black/40 fade-in" />
-        <Dialog.Content className="fixed top-1/2 left-1/2 z-50 max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-2xl -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border bg-card p-5 shadow-lift">
+        <Dialog.Content className="fixed top-1/2 left-1/2 z-50 max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-2xl -translate-x-1/2 -translate-y-1/2 overflow-y-auto overscroll-contain rounded-2xl border bg-card p-5 shadow-lift">
           <div className="mb-3 flex items-start justify-between gap-3">
             <div className="space-y-1">
               <Dialog.Title className="font-semibold">

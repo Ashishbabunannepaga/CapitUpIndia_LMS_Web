@@ -815,8 +815,8 @@ export async function MyDayScreen({ ctx, profile, readOnly = false }: { ctx: Dat
           </Panel>
         </div>
 
-        {/* Overview rail: analytics and what is coming up. */}
-        <aside aria-label="Overview" className="stagger min-w-0 space-y-6 xl:sticky xl:top-6 xl:self-start">
+        {/* Overview rail: analytics and what is coming up. Not sticky: it is taller than most screens, so a sticky rail hid its lower half. */}
+        <aside aria-label="Overview" className="stagger min-w-0 space-y-6">
           <Panel
             title={admin ? "Team pipeline" : "Your pipeline"}
             icon={PieChart}

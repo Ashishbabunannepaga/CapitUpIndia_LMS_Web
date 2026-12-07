@@ -243,7 +243,7 @@ export function TaskForm({
           required={editing}
           defaultValue={task?.date ?? today}
           aria-label="Date"
-          className="w-auto min-w-0 flex-1 sm:flex-none"
+          className="w-auto min-w-36 flex-1 sm:flex-none"
         />
         <TimeField key={round} name="time" defaultValue={task?.time ?? "10:00"} />
         <ClockToggle />
