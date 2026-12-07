@@ -35,6 +35,12 @@ test("scrolling the desktop menu leaves the page where it is", async ({ page }) 
 
   const menu = page.locator("aside [data-sidebar-scroll]");
   await expect(menu).toBeVisible();
+  // An agent's menu can fit the window; make sure it has to scroll.
+  await menu.evaluate((el) => {
+    const spacer = document.createElement("div");
+    spacer.style.height = "800px";
+    el.appendChild(spacer);
+  });
   const box = (await menu.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   // Well past the end of the menu.
