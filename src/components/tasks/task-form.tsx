@@ -96,7 +96,7 @@ export function LeadPicker({ defaultLead = null, onChange }: { defaultLead?: Lea
       {open && term.length >= 2 ? (
         <ul
           role="listbox"
-          className="absolute top-full right-0 left-0 z-50 mt-1 max-h-60 overflow-y-auto rounded-md border bg-popover p-1 text-sm shadow-lift"
+          className="absolute top-full right-0 left-0 z-50 mt-1 max-h-60 overflow-y-auto overscroll-contain rounded-md border bg-popover p-1 text-sm shadow-lift"
         >
           {shown.length === 0 ? (
             <li className="px-2 py-1.5 text-muted-foreground">{results.query === term ? "No matching leads." : "Searching…"}</li>

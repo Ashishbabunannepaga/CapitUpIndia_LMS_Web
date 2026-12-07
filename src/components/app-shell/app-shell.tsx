@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { LogOut, Menu, ShieldCheck, X } from "lucide-react";
 
 import { BrandLockup, BrandMark } from "@/components/brand/brand";
@@ -100,7 +100,8 @@ function SidebarContents({
       <div className="relative flex h-16 shrink-0 items-center px-5">
         <BrandLockup />
       </div>
-      <div className="relative min-h-0 flex-1 overflow-y-auto">
+      {/* overscroll-contain: reaching the end of the menu must not start scrolling the page behind it. */}
+      <div data-sidebar-scroll className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <SidebarNav role={user.role} badges={badges} onNavigate={onNavigate} />
       </div>
       <div className="relative">
@@ -134,6 +135,17 @@ export function AppShell({
   children: React.ReactNode;
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  // While the phone menu is open, the page behind it stays still.
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const root = document.documentElement;
+    const previous = root.style.overflow;
+    root.style.overflow = "hidden";
+    return () => {
+      root.style.overflow = previous;
+    };
+  }, [mobileOpen]);
 
   return (
     <div className="min-h-svh">
@@ -169,7 +181,7 @@ export function AppShell({
         aria-modal="true"
         aria-label="Navigation"
       >
-        <div className="absolute inset-0 animate-in bg-black/50 fade-in" onClick={() => setMobileOpen(false)} />
+        <div className="absolute inset-0 animate-in touch-none bg-black/50 fade-in" onClick={() => setMobileOpen(false)} />
         <div className="absolute inset-y-0 left-0 w-72 max-w-[85vw] animate-in duration-300 slide-in-from-left">
           <SidebarContents
             user={user}
