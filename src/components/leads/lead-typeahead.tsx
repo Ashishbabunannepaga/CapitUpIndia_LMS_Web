@@ -133,7 +133,7 @@ export function LeadTypeahead({
         <ul
           id={listId}
           role="listbox"
-          className="absolute z-30 mt-1 max-h-72 w-full overflow-auto rounded-md border bg-popover p-1 text-sm shadow-lg"
+          className="absolute z-30 mt-1 max-h-72 w-full overflow-auto overscroll-contain rounded-md border bg-popover p-1 text-sm shadow-lg"
         >
           {shown.length === 0 ? (
             <li className="px-2 py-2 text-xs text-muted-foreground">{loading ? "Searching…" : "No other clients you handle match that name."}</li>

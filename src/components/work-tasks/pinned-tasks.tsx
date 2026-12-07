@@ -113,7 +113,7 @@ export function PinnedTasks({ items, currentUserId }: { items: PinnedItem[]; cur
               </button>
             </div>
           </div>
-          <ul className="max-h-[70vh] divide-y overflow-y-auto">
+          <ul className="max-h-[70vh] divide-y overflow-y-auto overscroll-contain">
             {items.map((item) => {
               const isOpen = expanded === item.id;
               return (
