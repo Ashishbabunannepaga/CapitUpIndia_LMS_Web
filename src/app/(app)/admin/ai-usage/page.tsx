@@ -106,7 +106,7 @@ export default async function AiUsagePage({ searchParams }: PageProps<"/admin/ai
           {usage.by_day.length === 0 ? (
             <p className="py-2 text-sm text-muted-foreground">No AI usage in this period.</p>
           ) : (
-            <ul className="max-h-64 divide-y overflow-y-auto text-sm">
+            <ul className="max-h-64 divide-y overflow-y-auto overscroll-contain text-sm">
               {[...usage.by_day].reverse().map((day) => (
                 <li key={day.day} className="flex items-center justify-between py-1.5">
                   <span>{formatDate(day.day)}</span>

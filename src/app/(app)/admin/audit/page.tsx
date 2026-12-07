@@ -102,13 +102,13 @@ export default async function AuditLogPage({ searchParams }: PageProps<"/admin/a
             </option>
           ))}
         </NativeSelect>
-        <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <label className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
           From
-          <input type="date" name="from" defaultValue={from} className="h-8 rounded-md border bg-card px-2 text-sm text-foreground" />
+          <input type="date" name="from" defaultValue={from} className="h-8 min-w-0 flex-1 rounded-md border bg-card px-2 text-sm text-foreground" />
         </label>
-        <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <label className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
           To
-          <input type="date" name="to" defaultValue={to} className="h-8 rounded-md border bg-card px-2 text-sm text-foreground" />
+          <input type="date" name="to" defaultValue={to} className="h-8 min-w-0 flex-1 rounded-md border bg-card px-2 text-sm text-foreground" />
         </label>
         {lead ? <input type="hidden" name="lead" value={lead} /> : null}
         <Button type="submit" size="sm">

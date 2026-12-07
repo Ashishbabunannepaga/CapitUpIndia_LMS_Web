@@ -205,7 +205,7 @@ export function TaskEditor({
       </Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 animate-in bg-black/40 fade-in" />
-        <Dialog.Content className="fixed top-1/2 left-1/2 z-50 max-h-[calc(100svh-2rem)] w-[calc(100vw-2rem)] max-w-xl -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border bg-background p-5 shadow-lift sm:p-6">
+        <Dialog.Content className="fixed top-1/2 left-1/2 z-50 max-h-[calc(100svh-2rem)] w-[calc(100vw-2rem)] max-w-xl -translate-x-1/2 -translate-y-1/2 overflow-y-auto overscroll-contain rounded-2xl border bg-background p-5 shadow-lift sm:p-6">
           <div className="mb-4 flex items-start justify-between gap-2">
             <div>
               <Dialog.Title className="text-lg font-medium">{editing ? "Edit task" : "New task"}</Dialog.Title>

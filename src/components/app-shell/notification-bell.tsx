@@ -89,7 +89,7 @@ export function NotificationBell({
               Nothing yet. Renewal reminders arrive from 30 days before a renewal date, and you hear here when a lead is assigned to you.
             </p>
           ) : (
-            <ul className="max-h-96 divide-y overflow-y-auto overscroll-contain">
+            <ul className="max-h-[min(24rem,calc(100svh-14rem))] divide-y overflow-y-auto overscroll-contain">
               {notifications.map((item) => (
                 <li key={item.id} className={cn(!item.read_at && "bg-accent/50")}>
                   <Link

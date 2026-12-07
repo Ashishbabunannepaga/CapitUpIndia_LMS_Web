@@ -92,7 +92,7 @@ export default async function SystemHealthPage() {
           {summary.recent_errors.length === 0 ? (
             <p className="px-5 py-4 text-sm text-muted-foreground">No errors recorded.</p>
           ) : (
-            <ul className="max-h-[480px] divide-y overflow-y-auto">
+            <ul className="max-h-[480px] divide-y overflow-y-auto overscroll-contain">
               {summary.recent_errors.map((e) => (
                 <li key={e.id} className="px-5 py-2.5 text-sm">
                   <div className="flex flex-wrap items-center gap-2">
@@ -115,7 +115,7 @@ export default async function SystemHealthPage() {
             {summary.recent_checks.length === 0 ? (
               <p className="px-5 py-4 text-sm text-muted-foreground">No checks yet. The first runs within 5 minutes of deploying.</p>
             ) : (
-              <div className="max-h-[320px] overflow-y-auto">
+              <div className="max-h-[320px] overflow-y-auto overscroll-contain">
                 <table className="w-full text-sm">
                   <thead className="sticky top-0 bg-card text-left text-xs text-muted-foreground">
                     <tr>

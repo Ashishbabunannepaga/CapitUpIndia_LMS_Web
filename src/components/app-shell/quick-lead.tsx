@@ -11,6 +11,11 @@ import { safeAction } from "@/lib/safe-action";
 
 /** Pages that already are the add-lead form (or must not be left half-way). */
 const HIDDEN_ON = ["/leads/new", "/intake", "/change-password"];
+/**
+ * Pages whose own buttons sit at the bottom right on a phone, where the "+"
+ * would cover them: a lead's edit form (Save) and a task's chat (Send).
+ */
+const HIDDEN_MATCH = [/^\/leads\/[^/]+\/edit$/, /^\/tasks\/\d+$/];
 
 /**
  * The floating "+" on every page: opens AI intake or the manual form in a
@@ -26,6 +31,7 @@ export function QuickLeadButton() {
   const open = openOn === pathname;
 
   if (HIDDEN_ON.some((path) => pathname === path || pathname.startsWith(`${path}/`))) return null;
+  if (HIDDEN_MATCH.some((pattern) => pattern.test(pathname))) return null;
 
   function show(next: boolean) {
     setOpenOn(next ? pathname : null);
@@ -55,7 +61,7 @@ export function QuickLeadButton() {
       </Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 animate-in bg-black/40 fade-in" />
-        <Dialog.Content className="fixed top-1/2 left-1/2 z-50 max-h-[calc(100svh-2rem)] w-[calc(100vw-2rem)] max-w-5xl -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border bg-background p-5 shadow-lift sm:p-6">
+        <Dialog.Content className="fixed top-1/2 left-1/2 z-50 max-h-[calc(100svh-2rem)] w-[calc(100vw-2rem)] max-w-5xl -translate-x-1/2 -translate-y-1/2 overflow-y-auto overscroll-contain rounded-2xl border bg-background p-5 shadow-lift sm:p-6">
           <div className="mb-4 flex items-start justify-between gap-2">
             <div>
               <Dialog.Title className="text-lg font-medium">Add a lead</Dialog.Title>

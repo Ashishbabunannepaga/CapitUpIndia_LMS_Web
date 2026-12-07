@@ -75,10 +75,9 @@ export default async function LeadsPage({ searchParams }: PageProps<"/leads">) {
         }
       />
       {toRoll > 0 ? <RollForwardBanner count={toRoll} /> : null}
-      <LeadFiltersBar filters={filters} agents={agents} showAgentFilter={admin} canExport={admin} />
-      <div className="mb-4">
+      <LeadFiltersBar filters={filters} agents={agents} showAgentFilter={admin} canExport={admin}>
         <StatusReportForm agents={admin ? agents : undefined} business={filters.business} />
-      </div>
+      </LeadFiltersBar>
 
       <p className="mb-3 text-xs text-muted-foreground">
         {matching === 1 ? "1 lead" : `${formatCount(matching)} leads`}

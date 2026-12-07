@@ -40,40 +40,45 @@ function UserPanel({
     .toUpperCase();
 
   return (
-    <div className="relative m-3 flex items-center gap-3 rounded-xl border border-sidebar-border bg-white/[0.04] p-3">
-      <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-gold-300 text-xs font-medium text-gold-900">
-        {initials}
+    <div className="relative m-3 rounded-xl border border-sidebar-border bg-white/[0.04] p-3">
+      {/* The name has its own row so the buttons never squeeze it to an initial. */}
+      <div className="flex items-center gap-3">
+        <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-gold-300 text-xs font-medium text-gold-900">
+          {initials}
+        </div>
+        <div className="min-w-0 flex-1 leading-tight">
+          <p className="truncate text-sm font-medium text-sidebar-foreground" title={user.email}>
+            {user.full_name}
+          </p>
+          <p className="mt-0.5 text-xs text-sidebar-foreground/60">{user.role === "ADMIN" ? "Admin" : "Agent"}</p>
+        </div>
       </div>
-      <div className="min-w-0 flex-1 leading-tight">
-        <p className="truncate text-sm font-medium text-sidebar-foreground" title={user.email}>
-          {user.full_name}
-        </p>
-        <p className="mt-0.5 text-xs text-sidebar-foreground/60">{user.role === "ADMIN" ? "Admin" : "Agent"}</p>
-      </div>
-      <NotificationBell notifications={notifications} unread={unreadNotifications} pushPublicKey={pushPublicKey} />
-      <Button
-        asChild
-        variant="ghost"
-        size="icon"
-        title="Two-step sign-in"
-        className="text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-      >
-        <Link href="/two-factor" aria-label="Two-step sign-in">
-          <ShieldCheck />
-        </Link>
-      </Button>
-      <form action="/auth/signout" method="post">
+      <div className="mt-2 flex items-center justify-between border-t border-sidebar-border pt-2">
+        <NotificationBell notifications={notifications} unread={unreadNotifications} pushPublicKey={pushPublicKey} />
         <Button
-          type="submit"
+          asChild
           variant="ghost"
           size="icon"
-          title="Sign out"
-          aria-label="Sign out"
+          title="Two-step sign-in"
           className="text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
         >
-          <LogOut />
+          <Link href="/two-factor" aria-label="Two-step sign-in">
+            <ShieldCheck />
+          </Link>
         </Button>
-      </form>
+        <form action="/auth/signout" method="post">
+          <Button
+            type="submit"
+            variant="ghost"
+            size="icon"
+            title="Sign out"
+            aria-label="Sign out"
+            className="text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+          >
+            <LogOut />
+          </Button>
+        </form>
+      </div>
     </div>
   );
 }

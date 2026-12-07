@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, Columns3, Download, LayoutGrid, Loader2, Search, Snowflake, Table2, X } from "lucide-react";
+import { AlertTriangle, Columns3, Download, LayoutGrid, Loader2, Search, SlidersHorizontal, Snowflake, Table2, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -30,17 +30,22 @@ export function LeadFiltersBar({
   agents,
   showAgentFilter,
   canExport = false,
+  children,
 }: {
   filters: LeadFilters;
   agents: { id: string; full_name: string }[];
   showAgentFilter: boolean;
   /** Admins: download every lead matching these filters as Excel. */
   canExport?: boolean;
+  /** Shown under the filters, and folded away with them on a phone (the renewals report). */
+  children?: React.ReactNode;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [q, setQ] = useState(filters.q);
   const skipSearch = useRef(false);
+  // On a phone the filters fold behind one button, so the leads start on the first screen.
+  const [phoneFiltersOpen, setPhoneFiltersOpen] = useState(false);
 
   const apply = (patch: Partial<LeadFilters>) => {
     startTransition(() => {
@@ -74,6 +79,18 @@ export function LeadFiltersBar({
     filters.outcome ||
     filters.startFrom ||
     filters.startTo;
+  const activeCount = [
+    filters.status || filters.outcome,
+    filters.product,
+    filters.type,
+    filters.business,
+    filters.agent,
+    filters.renewal,
+    filters.duplicates,
+    filters.stale,
+    filters.tag,
+    filters.startFrom || filters.startTo,
+  ].filter(Boolean).length;
   // The export takes the same filters as the list (view, sort and page aside).
   const exportHref = `/leads/export?${new URLSearchParams(
     leadsHref({ ...filters, view: "table", page: 1 }).split("?")[1] ?? "",
@@ -82,19 +99,32 @@ export function LeadFiltersBar({
   return (
     <div className="mb-4 space-y-3">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
-        <div className="relative flex-1">
-          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            type="search"
-            value={q}
-            onChange={(event) => setQ(event.target.value)}
-            placeholder="Search company, POC, phone, email, product or notes"
-            aria-label="Search leads"
-            className="bg-card pl-9"
-          />
-          {pending ? (
-            <Loader2 className="absolute top-1/2 right-3 size-4 -translate-y-1/2 animate-spin text-muted-foreground" />
-          ) : null}
+        <div className="flex flex-1 gap-2">
+          <div className="relative min-w-0 flex-1">
+            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              type="search"
+              value={q}
+              onChange={(event) => setQ(event.target.value)}
+              placeholder="Search company, POC, phone, email, product or notes"
+              aria-label="Search leads"
+              className="bg-card pl-9"
+            />
+            {pending ? (
+              <Loader2 className="absolute top-1/2 right-3 size-4 -translate-y-1/2 animate-spin text-muted-foreground" />
+            ) : null}
+          </div>
+          <Button
+            type="button"
+            variant={activeCount > 0 ? "default" : "outline"}
+            aria-expanded={phoneFiltersOpen}
+            aria-controls="lead-filters"
+            onClick={() => setPhoneFiltersOpen((open) => !open)}
+            className={cn("shrink-0 sm:hidden", activeCount === 0 && "bg-card")}
+          >
+            <SlidersHorizontal />
+            Filters{activeCount > 0 ? ` (${activeCount})` : ""}
+          </Button>
         </div>
         <div className="flex items-center gap-1 rounded-lg border bg-card p-1" role="tablist" aria-label="View">
           {VIEWS.map(({ view, label, icon: Icon }) => (
@@ -116,7 +146,13 @@ export function LeadFiltersBar({
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:flex lg:flex-wrap lg:items-center">
+      <div
+        id="lead-filters"
+        className={cn(
+          "grid-cols-2 gap-2 sm:grid sm:grid-cols-3 lg:flex lg:flex-wrap lg:items-center",
+          phoneFiltersOpen ? "grid" : "hidden",
+        )}
+      >
         {/* One Status filter: a single status, or a closed outcome ("outcome:won").
             The board already shows every status as a column, so it only offers outcomes. */}
         <NativeSelect
@@ -322,6 +358,7 @@ export function LeadFiltersBar({
           </Button>
         ) : null}
       </div>
+      {children ? <div className={cn(!phoneFiltersOpen && "hidden sm:block")}>{children}</div> : null}
     </div>
   );
 }
