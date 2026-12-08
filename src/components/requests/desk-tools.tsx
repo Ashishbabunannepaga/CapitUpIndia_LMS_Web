@@ -1,9 +1,8 @@
 "use client";
 
-import { useMemo, useRef, useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, Download, Lightbulb, Loader2, Printer, Send } from "lucide-react";
-import { renderSVG } from "uqr";
+import { CheckCircle2, Lightbulb, Loader2, Send } from "lucide-react";
 
 import { saveDeskAction, sendIdeaAction } from "@/app/(app)/requests/actions";
 import { Button } from "@/components/ui/button";
@@ -13,40 +12,6 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { REQUEST_URGENCIES, REQUEST_URGENCY_LABELS } from "@/lib/requests";
 import { safeAction } from "@/lib/safe-action";
-
-/** The QR code that opens the request form, to print or share. */
-export function DeskQr({ url, ownerName }: { url: string; ownerName: string }) {
-  // Generated locally from the app's own address; no user HTML.
-  const svg = useMemo(() => renderSVG(url, { border: 2 }), [url]);
-  const download = () => {
-    const blob = new Blob([svg], { type: "image/svg+xml" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "requests-desk-qr.svg";
-    a.click();
-    URL.revokeObjectURL(a.href);
-  };
-  return (
-    <div className="space-y-3 print:space-y-6 print:text-center">
-      <p className="hidden text-2xl font-semibold print:block">Need something from {ownerName}? Scan to ask.</p>
-      <div
-        role="img"
-        aria-label={`QR code that opens ${url}`}
-        className="mx-auto w-48 rounded-lg bg-white p-2 print:w-80 [&_svg]:h-auto [&_svg]:w-full"
-        dangerouslySetInnerHTML={{ __html: svg }}
-      />
-      <p className="text-center text-xs break-all text-muted-foreground">{url}</p>
-      <div className="flex justify-center gap-2 print:hidden">
-        <Button size="sm" variant="outline" onClick={() => window.print()}>
-          <Printer /> Print
-        </Button>
-        <Button size="sm" variant="outline" onClick={download}>
-          <Download /> Download
-        </Button>
-      </div>
-    </div>
-  );
-}
 
 /** The approver speaks (or types) an idea and sends it straight into the queue. */
 export function IdeaBox({ ownerName }: { ownerName: string }) {

@@ -24,16 +24,14 @@ import { cn } from "@/lib/utils";
 
 type Sent = { position?: number; decision?: string };
 
-/** The request form the QR code opens (also on the desk). Big targets: it's mostly used on phones. */
+/** The request form. Big targets, so it works as well on a phone. */
 export function RequestForm({
   ownerName,
   approverName,
-  source,
   selfRequest = false,
 }: {
   ownerName: string;
   approverName: string | null;
-  source: "qr" | "app";
   /** The owner adding to their own queue. */
   selfRequest?: boolean;
 }) {
@@ -51,7 +49,6 @@ export function RequestForm({
     setError(null);
     formData.set("urgency", urgency);
     formData.set("impact", impact);
-    formData.set("source", source);
     start(async () => {
       const r = await safeAction(() => submitRequestAction(formData));
       if (!r.ok) {

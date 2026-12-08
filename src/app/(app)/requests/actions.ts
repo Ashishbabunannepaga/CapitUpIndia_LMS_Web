@@ -23,7 +23,6 @@ const requestSchema = z.object({
     .string()
     .trim()
     .refine((v) => v === "" || /^\d{4}-\d{2}-\d{2}$/.test(v), "Pick a valid date."),
-  source: z.enum(["qr", "app"]).catch("app"),
 });
 
 function done(): void {
@@ -33,7 +32,7 @@ function done(): void {
   revalidatePath("/my-day");
 }
 
-/** The QR form and the desk's own "add a request". */
+/** The request form (Requests desk → Send a request). */
 export async function submitRequestAction(formData: FormData): Promise<RequestActionResult> {
   const session = await getSession();
   if (!session) return SIGNED_OUT;
@@ -44,7 +43,6 @@ export async function submitRequestAction(formData: FormData): Promise<RequestAc
     urgency: formData.get("urgency") ?? "",
     impact: formData.get("impact") ?? "",
     needed_by: formData.get("needed_by") ?? "",
-    source: formData.get("source") ?? "app",
   });
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Check the request." };
   const f = parsed.data;
@@ -56,7 +54,7 @@ export async function submitRequestAction(formData: FormData): Promise<RequestAc
       urgency: f.urgency,
       impact: f.impact,
       due_at: f.needed_by ? dueDateToIso(f.needed_by) : null,
-      source: f.source,
+      source: "app",
     });
     done();
     return { ok: true, id: r.id, position: r.position, decision: r.decision };

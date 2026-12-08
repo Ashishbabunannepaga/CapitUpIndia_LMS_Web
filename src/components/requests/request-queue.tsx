@@ -35,7 +35,7 @@ export function DecisionBadge({ decision }: { decision: RequestDecision }) {
  */
 export function RequestQueue({ items, decides, owner }: { items: QueueItem[]; decides: boolean; owner: boolean }) {
   if (!items.length) {
-    return <p className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">No open requests. Share the QR code with the team.</p>;
+    return <p className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">No open requests. The team sends them from Requests desk → Send a request.</p>;
   }
   return (
     <ol className="space-y-3">

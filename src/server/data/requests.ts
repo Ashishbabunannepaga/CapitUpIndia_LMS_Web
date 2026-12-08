@@ -132,14 +132,14 @@ export type NewRequest = {
   impact?: string;
   /** When they need it by (ISO), or null. */
   due_at?: string | null;
-  /** "idea" for the approver's dictated ideas; otherwise "qr" or "app". */
-  source?: "qr" | "app" | "idea";
+  /** "idea" for the approver's dictated ideas; "app" for the request form. */
+  source?: "app" | "idea";
 };
 
 /** Sends the desk owner a request. Returns the task id and its place in the queue. */
 export async function submitRequest(ctx: DataContext, actor: Actor, input: NewRequest, now: Date = new Date()) {
   const desk = await requireDesk(ctx);
-  const source = input.source ?? "qr";
+  const source = input.source ?? "app";
   const category: RequestCategory = source === "idea" ? "idea" : isRequestCategory(input.category) ? input.category : "other";
   if (input.urgency && !isRequestUrgency(input.urgency)) throw new InvalidInputError("Pick how urgent it is.");
   if (input.impact && !isRequestImpact(input.impact)) throw new InvalidInputError("Pick who it affects.");
@@ -200,7 +200,7 @@ export type QueueItem = {
   category: RequestCategory;
   urgency: RequestUrgency;
   impact: RequestImpact;
-  source: "qr" | "app" | "idea";
+  source: "app" | "idea";
   decision: RequestDecision;
   boss_rank: number | null;
   decision_note: string;

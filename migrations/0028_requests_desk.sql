@@ -3,7 +3,7 @@ CREATE TABLE `work_requests` (
 	`category` text DEFAULT 'other' NOT NULL,
 	`urgency` text DEFAULT 'whenever' NOT NULL,
 	`impact` text DEFAULT 'me' NOT NULL,
-	`source` text DEFAULT 'qr' NOT NULL,
+	`source` text DEFAULT 'app' NOT NULL,
 	`decision` text DEFAULT 'pending' NOT NULL,
 	`boss_rank` integer,
 	`decision_note` text DEFAULT '' NOT NULL,
@@ -15,7 +15,7 @@ CREATE TABLE `work_requests` (
 	CONSTRAINT "work_requests_category" CHECK("work_requests"."category" in ('bug', 'feature', 'access', 'data', 'report', 'idea', 'other')),
 	CONSTRAINT "work_requests_urgency" CHECK("work_requests"."urgency" in ('blocked', 'this_week', 'whenever')),
 	CONSTRAINT "work_requests_impact" CHECK("work_requests"."impact" in ('me', 'team', 'company', 'clients')),
-	CONSTRAINT "work_requests_source" CHECK("work_requests"."source" in ('qr', 'app', 'idea')),
+	CONSTRAINT "work_requests_source" CHECK("work_requests"."source" in ('app', 'idea')),
 	CONSTRAINT "work_requests_decision" CHECK("work_requests"."decision" in ('pending', 'approved', 'on_hold', 'declined')),
 	CONSTRAINT "work_requests_rank" CHECK("work_requests"."boss_rank" is null or "work_requests"."boss_rank" >= 1),
 	CONSTRAINT "work_requests_note_len" CHECK(length("work_requests"."decision_note") <= 500)

@@ -159,5 +159,5 @@ export function isRequestDecision(v: unknown): v is RequestDecision {
   return typeof v === "string" && (REQUEST_DECISIONS as readonly string[]).includes(v);
 }
 
-/** The path the QR code opens. */
+/** The request form's page. */
 export const ASK_PATH = "/ask";

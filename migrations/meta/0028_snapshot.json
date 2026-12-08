@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "06aa04d8-f354-4a58-bca3-38845c216649",
+  "id": "f19ea9e3-a7ef-402b-b271-b0d83558975c",
   "prevId": "3d05d761-88db-4fa4-9b35-add4c8387954",
   "tables": {
     "ai_model_pricing": {
@@ -3872,7 +3872,7 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false,
-          "default": "'qr'"
+          "default": "'app'"
         },
         "decision": {
           "name": "decision",
@@ -3970,7 +3970,7 @@
         },
         "work_requests_source": {
           "name": "work_requests_source",
-          "value": "\"work_requests\".\"source\" in ('qr', 'app', 'idea')"
+          "value": "\"work_requests\".\"source\" in ('app', 'idea')"
         },
         "work_requests_decision": {
           "name": "work_requests_decision",

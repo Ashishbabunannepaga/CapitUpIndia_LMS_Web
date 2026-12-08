@@ -1,9 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { getCloudflareContext } from "@opennextjs/cloudflare";
 
 import { PageHeader } from "@/components/app-shell/page-header";
-import { DeskQr, DeskSetup, IdeaBox } from "@/components/requests/desk-tools";
+import { DeskSetup, IdeaBox } from "@/components/requests/desk-tools";
 import { DecisionBadge, RequestQueue } from "@/components/requests/request-queue";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -15,8 +14,7 @@ import { deskCandidates, deskRole, deskView, getDesk } from "@/server/data/reque
 export const metadata: Metadata = { title: "Requests desk" };
 
 // The desk: the ranked queue for its owner (the tech lead) and its approver
-// (the boss), the QR code for the team, the approver's idea box, and the
-// admin setup. Everyone else is sent to the request form.
+// (the boss), the approver's idea box, and the admin setup. Everyone else is sent to the request form.
 export default async function RequestsPage() {
   const { ctx, actor } = await requireSession();
   const desk = await getDesk(ctx);
@@ -55,9 +53,6 @@ export default async function RequestsPage() {
   }
 
   const view = await deskView(ctx, actor);
-  const { env } = await getCloudflareContext({ async: true });
-  const base = (env.BETTER_AUTH_URL ?? "").replace(/\/$/, "");
-  const qrUrl = `${base}${ASK_PATH}?from=qr`;
   const owner = view.role === "owner";
 
   return (
@@ -77,7 +72,7 @@ export default async function RequestsPage() {
       />
 
       <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
-        <section className="min-w-0 space-y-4 print:hidden">
+        <section className="min-w-0 space-y-4">
           <p className="text-sm text-muted-foreground">
             {view.queue.length} open · {view.counts.waiting} waiting for approval · {view.counts.approved} approved · {view.counts.on_hold} on hold
           </p>
@@ -103,7 +98,7 @@ export default async function RequestsPage() {
 
         <aside className="space-y-6">
           {view.decides && view.role === "approver" ? (
-            <Card className="print:hidden">
+            <Card>
               <CardHeader>
                 <CardTitle>Send an idea</CardTitle>
                 <CardDescription>Speak it, check the words, send. It goes straight into the queue, approved.</CardDescription>
@@ -113,16 +108,7 @@ export default async function RequestsPage() {
               </CardContent>
             </Card>
           ) : null}
-          <Card>
-            <CardHeader className="print:hidden">
-              <CardTitle>QR code for the team</CardTitle>
-              <CardDescription>Stick it near the desks or share it on WhatsApp. It opens the request form after sign-in.</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <DeskQr url={qrUrl} ownerName={desk.owner.full_name} />
-            </CardContent>
-          </Card>
-          <div className="print:hidden">{setup}</div>
+          {setup}
         </aside>
       </div>
     </div>

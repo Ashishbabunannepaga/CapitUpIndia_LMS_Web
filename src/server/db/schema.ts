@@ -872,7 +872,7 @@ export const workTaskReads = sqliteTable(
 export const REQUEST_CATEGORIES = ["bug", "feature", "access", "data", "report", "idea", "other"] as const;
 export const REQUEST_URGENCIES = ["blocked", "this_week", "whenever"] as const;
 export const REQUEST_IMPACTS = ["me", "team", "company", "clients"] as const;
-export const REQUEST_SOURCES = ["qr", "app", "idea"] as const;
+export const REQUEST_SOURCES = ["app", "idea"] as const;
 export const REQUEST_DECISIONS = ["pending", "approved", "on_hold", "declined"] as const;
 
 export const workRequests = sqliteTable(
@@ -884,8 +884,8 @@ export const workRequests = sqliteTable(
     category: text("category", { enum: REQUEST_CATEGORIES }).notNull().default("other"),
     urgency: text("urgency", { enum: REQUEST_URGENCIES }).notNull().default("whenever"),
     impact: text("impact", { enum: REQUEST_IMPACTS }).notNull().default("me"),
-    /** Where it came from: the QR form, the desk page, or the approver's dictated idea. */
-    source: text("source", { enum: REQUEST_SOURCES }).notNull().default("qr"),
+    /** Where it came from: the request form, or the approver's dictated idea. */
+    source: text("source", { enum: REQUEST_SOURCES }).notNull().default("app"),
     decision: text("decision", { enum: REQUEST_DECISIONS }).notNull().default("pending"),
     /** The approver's order, 1 first; null leaves it to the score. */
     boss_rank: integer("boss_rank"),

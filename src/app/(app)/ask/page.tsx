@@ -9,12 +9,10 @@ import { deskRole, getDesk, myRequests } from "@/server/data/requests";
 
 export const metadata: Metadata = { title: "Ask for help" };
 
-// The page the requests desk QR code opens (/ask?from=qr). Signing in sends
-// people back here (src/proxy.ts keeps the address in ?next=).
-export default async function AskPage({ searchParams }: PageProps<"/ask">) {
+// Where anyone in the LMS sends the requests desk a request (Requests desk →
+// Send a request), and sees their own requests and their places in the queue.
+export default async function AskPage() {
   const { ctx, actor } = await requireSession();
-  const query = await searchParams;
-  const source = query.from === "qr" ? "qr" : "app";
   const [desk, mine] = await Promise.all([getDesk(ctx), myRequests(ctx, actor)]);
 
   if (!desk) {
@@ -55,7 +53,6 @@ export default async function AskPage({ searchParams }: PageProps<"/ask">) {
       <RequestForm
         ownerName={role === "owner" ? "your queue" : desk.owner.full_name}
         approverName={desk.approver && desk.approver.id !== actor.id ? desk.approver.full_name : null}
-        source={source}
         selfRequest={role === "owner"}
       />
       {mine.length ? (
