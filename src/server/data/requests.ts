@@ -28,9 +28,9 @@ import type { DataContext } from "./context";
 import { AccessDeniedError, InvalidInputError } from "./errors";
 import { createWorkTask } from "./work-tasks";
 
-// Requests desk: the team sends the desk owner (the tech lead) requests from a
-// QR code; the approver (the boss) approves, holds or declines them and puts
-// them in his order; the owner works the queue top down.
+// Requests desk: the team sends the desk owner (the tech lead) requests from
+// inside the LMS; the approver (the boss) approves, holds or declines them and
+// puts them in their order; the owner works the queue top down.
 //
 // Each request is an ordinary Task Grid task given to the owner (so its
 // thread, status, reminders and alerts work as usual) plus a work_requests row.
