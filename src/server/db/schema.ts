@@ -862,6 +862,52 @@ export const workTaskReads = sqliteTable(
   (t) => [primaryKey({ columns: [t.task_id, t.user_id] }), index("work_task_reads_user_idx").on(t.user_id)],
 );
 
+// --- Requests desk (src/server/data/requests.ts) ----------------------------
+// A request someone sends the desk owner (the tech lead) from the QR form. The
+// work itself is an ordinary assigned work_task, so its thread, status,
+// reminders and alerts work as in the Task Grid; this row adds what the queue
+// ranks by (kind, urgency, impact) and the approver's (the boss's) decision
+// and order. The approver's order beats the computed score.
+
+export const REQUEST_CATEGORIES = ["bug", "feature", "access", "data", "report", "idea", "other"] as const;
+export const REQUEST_URGENCIES = ["blocked", "this_week", "whenever"] as const;
+export const REQUEST_IMPACTS = ["me", "team", "company", "clients"] as const;
+export const REQUEST_SOURCES = ["qr", "app", "idea"] as const;
+export const REQUEST_DECISIONS = ["pending", "approved", "on_hold", "declined"] as const;
+
+export const workRequests = sqliteTable(
+  "work_requests",
+  {
+    task_id: integer("task_id")
+      .primaryKey()
+      .references(() => workTasks.id, { onDelete: "cascade" }),
+    category: text("category", { enum: REQUEST_CATEGORIES }).notNull().default("other"),
+    urgency: text("urgency", { enum: REQUEST_URGENCIES }).notNull().default("whenever"),
+    impact: text("impact", { enum: REQUEST_IMPACTS }).notNull().default("me"),
+    /** Where it came from: the QR form, the desk page, or the approver's dictated idea. */
+    source: text("source", { enum: REQUEST_SOURCES }).notNull().default("qr"),
+    decision: text("decision", { enum: REQUEST_DECISIONS }).notNull().default("pending"),
+    /** The approver's order, 1 first; null leaves it to the score. */
+    boss_rank: integer("boss_rank"),
+    decision_note: text("decision_note").notNull().default(""),
+    /** Who decided (profile id, kept as text so it survives their removal). */
+    decided_by: text("decided_by"),
+    decided_at: text("decided_at"),
+    created_at: createdAt(),
+    updated_at: updatedAt(),
+  },
+  (t) => [
+    index("work_requests_decision_idx").on(t.decision, t.boss_rank),
+    check("work_requests_category", sql`${t.category} in (${inList(REQUEST_CATEGORIES)})`),
+    check("work_requests_urgency", sql`${t.urgency} in (${inList(REQUEST_URGENCIES)})`),
+    check("work_requests_impact", sql`${t.impact} in (${inList(REQUEST_IMPACTS)})`),
+    check("work_requests_source", sql`${t.source} in (${inList(REQUEST_SOURCES)})`),
+    check("work_requests_decision", sql`${t.decision} in (${inList(REQUEST_DECISIONS)})`),
+    check("work_requests_rank", sql`${t.boss_rank} is null or ${t.boss_rank} >= 1`),
+    check("work_requests_note_len", sql`length(${t.decision_note}) <= 500`),
+  ],
+);
+
 /**
  * Browsers that agreed to push notifications (Web Push). One row per browser;
  * a person signed in on a laptop and a phone has two. Rows are removed when
