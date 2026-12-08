@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
+import { accessOf } from "@/lib/navigation";
 import { safeAction } from "@/lib/safe-action";
 
 function Feedback({ result }: { result: TeamResult | null }) {
@@ -30,7 +31,7 @@ function Feedback({ result }: { result: TeamResult | null }) {
 }
 
 /** Creates a sign-in account. There is no public sign-up; this is the only way in. */
-export function AddMemberForm() {
+export function AddMemberForm({ canGrantTech = false }: { canGrantTech?: boolean }) {
   const form = useRef<HTMLFormElement>(null);
   const [pending, startTransition] = useTransition();
   const [result, setResult] = useState<TeamResult | null>(null);
@@ -63,6 +64,7 @@ export function AddMemberForm() {
         <NativeSelect id="new_role" name="role" defaultValue="AGENT">
           <option value="AGENT">Agent</option>
           <option value="ADMIN">Admin</option>
+          {canGrantTech ? <option value="TECH">Tech team</option> : null}
         </NativeSelect>
       </div>
       <Button type="submit" disabled={pending}>
@@ -80,11 +82,14 @@ export function AddMemberForm() {
 export function MemberControls({
   member,
   isSelf,
+  viewerIsTech = false,
   twoFactor = false,
   takers = [],
 }: {
-  member: { id: string; full_name: string; role: "ADMIN" | "AGENT"; is_active: boolean };
+  member: { id: string; full_name: string; role: "ADMIN" | "AGENT"; is_tech: boolean; is_active: boolean };
   isSelf: boolean;
+  /** Only the tech team grants Tech team or changes a tech team account. */
+  viewerIsTech?: boolean;
   /** Two-step sign-in is on for them (audit R11). */
   twoFactor?: boolean;
   /** Active people who can take over this person's leads and tasks. */
@@ -126,12 +131,13 @@ export function MemberControls({
         <NativeSelect
           size="sm"
           aria-label={`Role for ${member.full_name}`}
-          defaultValue={member.role}
+          defaultValue={accessOf(member)}
           disabled={pending || isSelf}
           onChange={(event) => act(() => changeMemberRole(member.id, event.target.value))}
         >
           <option value="AGENT">Agent</option>
           <option value="ADMIN">Admin</option>
+          {viewerIsTech ? <option value="TECH">Tech team</option> : null}
         </NativeSelect>
         {isSelf ? null : (
           <Button

@@ -174,6 +174,13 @@ export const profiles = sqliteTable(
     email: text("email").notNull().unique(),
     full_name: text("full_name").notNull(),
     role: text("role", { enum: USER_ROLES }).notNull().default("AGENT"),
+    /**
+     * Tech team: an ADMIN who also runs the technical pages (imports, playbooks,
+     * task rules, WhatsApp, system health, AI usage...). Plain admins see only
+     * the business pages. A flag, not a third role, so D1 never rebuilds
+     * profiles (a rebuild cascades through every table that references it).
+     */
+    is_tech: bool("is_tech").notNull().default(false),
     is_active: bool("is_active").notNull().default(true),
     /** Set when an admin creates the account or resets its password; the user must pick their own before anything else. */
     must_change_password: bool("must_change_password").notNull().default(false),

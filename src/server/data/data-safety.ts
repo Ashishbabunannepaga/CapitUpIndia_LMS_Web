@@ -20,7 +20,7 @@ import {
   visitingCardPreviews,
   workTasks,
 } from "../db/schema";
-import { assertAdmin, type Actor } from "./actor";
+import { assertAdmin, assertTech, type Actor } from "./actor";
 import { auditInsert } from "./audit";
 import type { DataContext } from "./context";
 import { duplicateState } from "./duplicates";
@@ -110,7 +110,7 @@ export type DeletedLead = {
 
 /** The bin, newest first. Admins only. */
 export async function listDeletedLeads(ctx: DataContext, actor: Actor, limit = 100): Promise<DeletedLead[]> {
-  assertAdmin(actor);
+  assertTech(actor);
   const [rows, team] = await Promise.all([
     ctx.db.select().from(deletedLeads).orderBy(desc(deletedLeads.deleted_at)).limit(Math.min(Math.max(limit, 1), 500)),
     ctx.db.select({ id: profiles.id, full_name: profiles.full_name }).from(profiles),
@@ -148,7 +148,7 @@ function chunkedInserts<T extends Record<string, unknown>>(ctx: DataContext, tab
  * Returns the lead id.
  */
 export async function restoreDeletedLead(ctx: DataContext, actor: Actor, leadId: number): Promise<number> {
-  assertAdmin(actor);
+  assertTech(actor);
   const row = await ctx.db.query.deletedLeads.findFirst({ where: eq(deletedLeads.lead_id, leadId) });
   if (!row) throw new InvalidInputError("That lead is no longer in the bin.");
   if (await ctx.db.query.leads.findFirst({ columns: { id: true }, where: eq(leads.id, leadId) })) {
@@ -236,7 +236,7 @@ export type ExportLogEntry = { id: number; at: string; actor_name: string; repor
 
 /** Recent exports, newest first. Admins only. */
 export async function listExports(ctx: DataContext, actor: Actor, limit = 100): Promise<ExportLogEntry[]> {
-  assertAdmin(actor);
+  assertTech(actor);
   const [rows, team] = await Promise.all([
     ctx.db
       .select()

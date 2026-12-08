@@ -209,8 +209,9 @@ describe("team accounts", () => {
 
   it("always keeps an active admin", async () => {
     const { ctx, admin } = world;
-    await expect(setRole(ctx, admin, admin.id, "AGENT")).rejects.toThrow("Keep at least one active admin.");
-    await expect(setActive(ctx, admin, admin.id, false)).rejects.toThrow("Keep at least one active admin.");
+    // The only admin is also the only tech team member; either rule refuses.
+    await expect(setRole(ctx, admin, admin.id, "AGENT")).rejects.toThrow("Keep at least one active");
+    await expect(setActive(ctx, admin, admin.id, false)).rejects.toThrow("Keep at least one active");
   });
 
   it("lists active agents for assignment", async () => {

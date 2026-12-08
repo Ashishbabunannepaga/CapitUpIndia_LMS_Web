@@ -21,7 +21,21 @@ import {
   MessageCircle,
 } from "lucide-react";
 
-import type { UserRole } from "@/lib/database.types";
+import type { Profile } from "@/lib/database.types";
+
+/**
+ * What someone can open. ADMIN and AGENT are profiles.role; TECH is an ADMIN
+ * with profiles.is_tech (the tech team), who sees everything an admin does
+ * plus the technical pages.
+ */
+export type Access = "AGENT" | "ADMIN" | "TECH";
+
+export function accessOf(profile: Pick<Profile, "role" | "is_tech">): Access {
+  if (profile.role !== "ADMIN") return "AGENT";
+  return profile.is_tech ? "TECH" : "ADMIN";
+}
+
+export const ACCESS_LABEL: Record<Access, string> = { AGENT: "Agent", ADMIN: "Admin", TECH: "Tech team" };
 
 export type NavItem = {
   title: string;
@@ -32,14 +46,14 @@ export type NavItem = {
 
 export type NavSection = {
   title: string;
-  roles: readonly UserRole[];
+  roles: readonly Access[];
   items: NavItem[];
 };
 
 export const NAV_SECTIONS: NavSection[] = [
   {
     title: "Workspace",
-    roles: ["ADMIN", "AGENT"],
+    roles: ["TECH", "ADMIN", "AGENT"],
     items: [
       {
         title: "My Day",
@@ -81,7 +95,38 @@ export const NAV_SECTIONS: NavSection[] = [
   },
   {
     title: "Admin",
-    roles: ["ADMIN"],
+    roles: ["TECH", "ADMIN"],
+    items: [
+      {
+        title: "Team activity",
+        href: "/admin/activity",
+        icon: Activity,
+        description: "Live leads tracker, every agent action, and the monthly Excel report.",
+      },
+      {
+        title: "Audit log",
+        href: "/admin/audit",
+        icon: History,
+        description: "Every change to every lead: who, which field, old and new value, when.",
+      },
+      {
+        title: "Analytics",
+        href: "/admin/analytics",
+        icon: BarChart3,
+        description: "Pipeline, renewals, conversion and agent performance.",
+      },
+      {
+        title: "Team",
+        href: "/admin/team",
+        icon: Users,
+        description: "Agents and admins, their roles and whether they are active.",
+      },
+    ],
+  },
+  {
+    // The technical pages: only the tech team (requireTech on each page, assertTech in the data layer).
+    title: "Tech team",
+    roles: ["TECH"],
     items: [
       {
         title: "Bulk Import",
@@ -102,28 +147,10 @@ export const NAV_SECTIONS: NavSection[] = [
         description: "Companies being pursued by more than one agent, with resolution.",
       },
       {
-        title: "Team activity",
-        href: "/admin/activity",
-        icon: Activity,
-        description: "Live leads tracker, every agent action, and the monthly Excel report.",
-      },
-      {
-        title: "Audit log",
-        href: "/admin/audit",
-        icon: History,
-        description: "Every change to every lead: who, which field, old and new value, when.",
-      },
-      {
         title: "Deleted & exports",
         href: "/admin/deleted",
         icon: ArchiveRestore,
         description: "Restore deleted leads for 90 days, and see every Excel download of client data.",
-      },
-      {
-        title: "Analytics",
-        href: "/admin/analytics",
-        icon: BarChart3,
-        description: "Pipeline, renewals, conversion and agent performance.",
       },
       {
         title: "AI Usage",
@@ -155,19 +182,18 @@ export const NAV_SECTIONS: NavSection[] = [
         icon: HeartPulse,
         description: "Uptime checks every 5 minutes, server and browser errors, and where alerts go.",
       },
-      {
-        title: "Team",
-        href: "/admin/team",
-        icon: Users,
-        description: "Agents and admins, their roles and whether they are active.",
-      },
     ],
   },
 ];
 
-export function navForRole(role: UserRole): NavSection[] {
-  return NAV_SECTIONS.filter((section) => section.roles.includes(role));
+export function navForRole(access: Access): NavSection[] {
+  return NAV_SECTIONS.filter((section) => section.roles.includes(access));
 }
+
+/** Pages only the tech team may open. */
+export const TECH_PAGES: readonly string[] = NAV_SECTIONS.filter((s) => s.roles.length === 1 && s.roles[0] === "TECH").flatMap(
+  (s) => s.items.map((item) => item.href),
+);
 
 export function findNavItem(href: string): NavItem | undefined {
   return NAV_SECTIONS.flatMap((s) => s.items).find((item) => item.href === href);

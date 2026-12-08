@@ -10,7 +10,7 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
 
   return (
     <AppShell
-      user={{ full_name: profile.full_name, email: profile.email, role: profile.role }}
+      user={{ full_name: profile.full_name, email: profile.email, role: profile.role, is_tech: profile.is_tech }}
       badges={{ "/my-day": shell.unreadNotes }}
       notifications={shell.notifications}
       unreadNotifications={shell.unreadNotifications}

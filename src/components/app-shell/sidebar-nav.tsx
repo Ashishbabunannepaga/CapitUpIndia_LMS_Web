@@ -3,8 +3,7 @@
 import Link, { useLinkStatus } from "next/link";
 import { usePathname } from "next/navigation";
 
-import type { UserRole } from "@/lib/database.types";
-import { navForRole } from "@/lib/navigation";
+import { navForRole, type Access } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 
 /**
@@ -28,16 +27,16 @@ function PendingBar() {
 }
 
 export function SidebarNav({
-  role,
+  access,
   badges,
   onNavigate,
 }: {
-  role: UserRole;
+  access: Access;
   badges?: Record<string, number>;
   onNavigate?: () => void;
 }) {
   const pathname = usePathname();
-  const sections = navForRole(role);
+  const sections = navForRole(access);
   // The most specific match wins, so /leads/new lights up "Add lead", not "Leads".
   const current = sections
     .flatMap((section) => section.items.map((item) => item.href))

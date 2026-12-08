@@ -91,3 +91,17 @@ export function isAdmin(actor: Actor): boolean {
 export function assertAdmin(actor: Actor): void {
   if (!isAdmin(actor)) throw new AccessDeniedError("Only admins can do that.");
 }
+
+/**
+ * Tech team: an admin who also runs the technical pages (bulk import, app
+ * leads, duplicates, deleted & exports, AI usage, playbooks, task rules,
+ * WhatsApp, system health). Plain admins keep every business power on leads
+ * but not these pages. See ROLE_LABEL in src/lib/navigation.ts.
+ */
+export function isTech(actor: Pick<Actor, "role" | "is_tech">): boolean {
+  return actor.role === "ADMIN" && actor.is_tech;
+}
+
+export function assertTech(actor: Actor): void {
+  if (!isTech(actor)) throw new AccessDeniedError("Only the tech team can do that.");
+}

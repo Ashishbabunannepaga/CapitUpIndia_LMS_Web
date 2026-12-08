@@ -10,7 +10,7 @@ import { dueDateToIso } from "@/lib/work-tasks";
 
 import { appSettings, notifications, profiles, whatsappInbound, whatsappLeadDrafts, workTaskMessages, workTasks } from "../db/schema";
 import type { WhatsAppSender } from "../whatsapp/client";
-import { assertAdmin, type Actor } from "./actor";
+import { assertTech, type Actor } from "./actor";
 import { auditInsert } from "./audit";
 import type { DataContext } from "./context";
 import { planFacts } from "./day-plan";
@@ -69,7 +69,7 @@ export function normalizeWhatsAppPhone(input: string): string {
 export type WhatsAppMember = { id: string; full_name: string; role: string; is_active: boolean; whatsapp_phone: string | null; whatsapp_on: boolean };
 
 export async function listWhatsAppTeam(ctx: DataContext, actor: Actor): Promise<WhatsAppMember[]> {
-  assertAdmin(actor);
+  assertTech(actor);
   return ctx.db
     .select({
       id: profiles.id,
@@ -85,7 +85,7 @@ export async function listWhatsAppTeam(ctx: DataContext, actor: Actor): Promise<
 
 /** An admin sets someone's WhatsApp number and turns their alerts on or off. */
 export async function setWhatsApp(ctx: DataContext, actor: Actor, userId: string, phone: string, on: boolean): Promise<void> {
-  assertAdmin(actor);
+  assertTech(actor);
   const member = await ctx.db.query.profiles.findFirst({ where: eq(profiles.id, userId) });
   if (!member) throw new InvalidInputError("That person no longer exists.");
   const number = phone.trim() ? normalizeWhatsAppPhone(phone) : null;
@@ -567,7 +567,7 @@ export async function getWhatsAppClientReply(ctx: DataContext): Promise<string> 
 
 /** Admins set (or clear) the auto-reply for people outside the team. */
 export async function setWhatsAppClientReply(ctx: DataContext, actor: Actor, text: string): Promise<void> {
-  assertAdmin(actor);
+  assertTech(actor);
   const value = text.trim();
   if (value.length > CLIENT_REPLY_MAX) throw new InvalidInputError("Keep the reply under 1,000 characters.");
   const before = await getWhatsAppClientReply(ctx);
@@ -596,7 +596,7 @@ export async function clientAutoReply(ctx: DataContext, from: string, at: Date =
 
 /** Alerts that went out on WhatsApp in the last 24 hours, for Admin > WhatsApp. */
 export async function whatsAppSentToday(ctx: DataContext, actor: Actor, at: Date = new Date()): Promise<number> {
-  assertAdmin(actor);
+  assertTech(actor);
   const since = new Date(at.getTime() - 24 * 60 * 60_000).toISOString();
   const rows = await ctx.db
     .select({ id: notifications.id })
@@ -607,7 +607,7 @@ export async function whatsAppSentToday(ctx: DataContext, actor: Actor, at: Date
 
 /** An admin sends a test alert to someone's WhatsApp, to check the setup end to end. */
 export async function sendWhatsAppTest(ctx: DataContext, actor: Actor, userId: string, send: WhatsAppSender): Promise<void> {
-  assertAdmin(actor);
+  assertTech(actor);
   const member = await ctx.db.query.profiles.findFirst({ where: eq(profiles.id, userId) });
   if (!member?.whatsapp_phone) throw new InvalidInputError("Add their number first.");
   const result = await send({

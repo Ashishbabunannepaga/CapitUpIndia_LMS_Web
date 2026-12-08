@@ -3,7 +3,7 @@ import { Download, Trash2 } from "lucide-react";
 
 import { RestoreLeadButton } from "@/components/admin/restore-lead-button";
 import { PageHeader } from "@/components/app-shell/page-header";
-import { requireSession } from "@/lib/auth";
+import { requireTech } from "@/lib/auth";
 import { formatNoteTimestamp } from "@/lib/dates";
 import { BIN_DAYS, listDeletedLeads, listExports } from "@/server/data/data-safety";
 
@@ -31,7 +31,7 @@ function describeFilters(filters: Record<string, string>): string {
 // Deleted leads (restorable for BIN_DAYS) and every Excel export of client
 // data. The admin layout requires an admin; the data functions check again.
 export default async function DeletedAndExportsPage() {
-  const { ctx, actor } = await requireSession();
+  const { ctx, actor } = await requireTech();
   const [deleted, exports] = await Promise.all([listDeletedLeads(ctx, actor), listExports(ctx, actor)]);
 
   return (
