@@ -19,6 +19,7 @@ import {
   Sun,
   Users,
   MessageCircle,
+  Inbox,
 } from "lucide-react";
 
 import type { UserRole } from "@/lib/database.types";
@@ -52,6 +53,12 @@ export const NAV_SECTIONS: NavSection[] = [
         href: "/tasks",
         icon: ListTodo,
         description: "Tasks admins give and your own to-dos, each with a conversation thread.",
+      },
+      {
+        title: "Requests desk",
+        href: "/requests",
+        icon: Inbox,
+        description: "Ask the tech lead for help from a QR code; the approver sets the order and the queue ranks the rest.",
       },
       {
         title: "Leads",
