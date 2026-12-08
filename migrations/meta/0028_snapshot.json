@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "5a0ccb4c-b887-4c6f-8eda-2b305f5d9f81",
+  "id": "f19ea9e3-a7ef-402b-b271-b0d83558975c",
   "prevId": "3d05d761-88db-4fa4-9b35-add4c8387954",
   "tables": {
     "ai_model_pricing": {
@@ -3102,14 +3102,6 @@
           "autoincrement": false,
           "default": "'AGENT'"
         },
-        "is_tech": {
-          "name": "is_tech",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": false
-        },
         "is_active": {
           "name": "is_active",
           "type": "integer",
@@ -3839,6 +3831,160 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}
+    },
+    "work_requests": {
+      "name": "work_requests",
+      "columns": {
+        "task_id": {
+          "name": "task_id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "category": {
+          "name": "category",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'other'"
+        },
+        "urgency": {
+          "name": "urgency",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'whenever'"
+        },
+        "impact": {
+          "name": "impact",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'me'"
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'app'"
+        },
+        "decision": {
+          "name": "decision",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'pending'"
+        },
+        "boss_rank": {
+          "name": "boss_rank",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "decision_note": {
+          "name": "decision_note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "''"
+        },
+        "decided_by": {
+          "name": "decided_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "decided_at": {
+          "name": "decided_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))"
+        }
+      },
+      "indexes": {
+        "work_requests_decision_idx": {
+          "name": "work_requests_decision_idx",
+          "columns": [
+            "decision",
+            "boss_rank"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "work_requests_task_id_work_tasks_id_fk": {
+          "name": "work_requests_task_id_work_tasks_id_fk",
+          "tableFrom": "work_requests",
+          "tableTo": "work_tasks",
+          "columnsFrom": [
+            "task_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "work_requests_category": {
+          "name": "work_requests_category",
+          "value": "\"work_requests\".\"category\" in ('bug', 'feature', 'access', 'data', 'report', 'idea', 'other')"
+        },
+        "work_requests_urgency": {
+          "name": "work_requests_urgency",
+          "value": "\"work_requests\".\"urgency\" in ('blocked', 'this_week', 'whenever')"
+        },
+        "work_requests_impact": {
+          "name": "work_requests_impact",
+          "value": "\"work_requests\".\"impact\" in ('me', 'team', 'company', 'clients')"
+        },
+        "work_requests_source": {
+          "name": "work_requests_source",
+          "value": "\"work_requests\".\"source\" in ('app', 'idea')"
+        },
+        "work_requests_decision": {
+          "name": "work_requests_decision",
+          "value": "\"work_requests\".\"decision\" in ('pending', 'approved', 'on_hold', 'declined')"
+        },
+        "work_requests_rank": {
+          "name": "work_requests_rank",
+          "value": "\"work_requests\".\"boss_rank\" is null or \"work_requests\".\"boss_rank\" >= 1"
+        },
+        "work_requests_note_len": {
+          "name": "work_requests_note_len",
+          "value": "length(\"work_requests\".\"decision_note\") <= 500"
+        }
+      }
     },
     "work_task_messages": {
       "name": "work_task_messages",

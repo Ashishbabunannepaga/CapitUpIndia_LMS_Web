@@ -42,15 +42,67 @@ export type ScheduledDeps = {
 
 /**
  * What went wrong, for logs and System health. A failed database call says
- * "Failed query: <the SQL>" and keeps the real reason in `cause`, so the
- * reason goes first and the SQL is cut short.
+ * "Failed query: <the SQL>" and keeps the real reason in `cause` (sometimes
+ * a cause of a cause), so every reason in the chain goes first and the SQL
+ * is cut short.
  */
 export function message(error: unknown): string {
   if (!(error instanceof Error)) return String(error);
-  const cause = error.cause instanceof Error ? error.cause.message : error.cause ? String(error.cause) : "";
-  if (!cause) return error.message;
+  const reasons: string[] = [];
+  let next: unknown = error.cause;
+  for (let depth = 0; next != null && depth < 5; depth++) {
+    const text = next instanceof Error ? next.message : typeof next === "object" ? JSON.stringify(next) : String(next);
+    if (text && !reasons.includes(text) && text !== error.message) reasons.push(text);
+    next = next instanceof Error ? next.cause : undefined;
+  }
+  if (!reasons.length) return error.message || error.name;
+  if (!error.message) return reasons.join(": ");
   const text = error.message.startsWith("Failed query:") ? `${error.message.slice(0, 120)}...` : error.message;
-  return `${cause} (${text})`;
+  return `${reasons.join(": ")} (${text})`;
+}
+
+/**
+ * D1 refuses queries while a long-running import (wrangler d1 execute of a
+ * big file) is going on. That is expected during an admin's import, not a
+ * broken job, and the job runs again next minute.
+ */
+export function isD1ImportBusy(error: unknown): boolean {
+  return /long-running import/i.test(message(error));
+}
+
+/** How long to wait before the one retry when D1 is busy with an import. */
+export const D1_BUSY_RETRY_MS = 3_000;
+
+/**
+ * Run one background job. If D1 is busy with an import it is tried once
+ * more; if still busy it is skipped quietly (logged, not alerted), because
+ * the next minute's run picks the work up. Any other failure goes to the
+ * logs and System health with its real reason.
+ */
+export async function runJob(
+  ctx: ReturnType<typeof createDataContext>,
+  at: Date,
+  job: { label: string; path: string | null; sleep: (ms: number) => Promise<void> },
+  work: () => Promise<void>,
+): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await work();
+      return;
+    } catch (error) {
+      if (isD1ImportBusy(error)) {
+        if (attempt === 1) {
+          await job.sleep(D1_BUSY_RETRY_MS);
+          continue;
+        }
+        console.warn(`${job.label} skipped: the database is busy with an import. It runs again next minute.`);
+        return;
+      }
+      console.error(`${job.label} failed`, { message: message(error) });
+      if (job.path) await recordAppError(ctx, { source: "job", path: job.path, message: message(error) }, at);
+      return;
+    }
+  }
 }
 
 /**
@@ -64,128 +116,93 @@ export function message(error: unknown): string {
 export async function runScheduled(env: CloudflareEnv, at = new Date(), deps: ScheduledDeps = {}): Promise<void> {
   const ctx = createDataContext(env.DB, env, env.CARDS);
   const send = deps.send ?? alertSender(env);
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 
-  try {
+  await runJob(ctx, at, { label: "Renewal reminder delivery", path: "Renewal reminders", sleep }, async () => {
     const delivered = await deliverDueReminders(ctx, at);
     if (delivered > 0) console.log(`Delivered ${delivered} renewal reminder notification(s).`);
-  } catch (error) {
-    console.error("Renewal reminder delivery failed", { message: message(error) });
-    await recordAppError(ctx, { source: "job", path: "Renewal reminders", message: message(error) }, at);
-  }
+  });
 
-  try {
+  await runJob(ctx, at, { label: "Task reminder delivery", path: "Task reminders", sleep }, async () => {
     const reminded = await deliverTaskReminders(ctx, at);
     if (reminded > 0) console.log(`Delivered ${reminded} task and meeting reminder(s).`);
-  } catch (error) {
-    console.error("Task reminder delivery failed", { message: message(error) });
-    await recordAppError(ctx, { source: "job", path: "Task reminders", message: message(error) }, at);
-  }
+  });
 
-  try {
+  await runJob(ctx, at, { label: "Task Grid reminders", path: "Task Grid reminders", sleep }, async () => {
     const nudged = await deliverTaskDueReminders(ctx, at);
     if (nudged > 0) console.log(`Sent ${nudged} Task Grid due-time reminder(s).`);
-  } catch (error) {
-    console.error("Task Grid reminders failed", { message: message(error) });
-    await recordAppError(ctx, { source: "job", path: "Task Grid reminders", message: message(error) }, at);
-  }
+  });
 
-  try {
+  await runJob(ctx, at, { label: "Scheduled task reminders", path: "Scheduled task reminders", sleep }, async () => {
     const reminded = await deliverScheduledTaskReminders(ctx, at);
     if (reminded > 0) console.log(`Sent ${reminded} scheduled task reminder(s).`);
-  } catch (error) {
-    console.error("Scheduled task reminders failed", { message: message(error) });
-    await recordAppError(ctx, { source: "job", path: "Scheduled task reminders", message: message(error) }, at);
-  }
+  });
 
   // Whatever landed in a bell this minute (reminders, assignments) also goes
   // to the person's browsers that allowed push. Needs the VAPID secrets.
   const vapid = vapidKeysFrom(env);
   const push = deps.push !== undefined ? deps.push : vapid ? ((target, msg) => sendWebPush(target, msg, vapid)) satisfies PushSender : null;
   if (push) {
-    try {
+    await runJob(ctx, at, { label: "Browser push", path: "Browser push", sleep }, async () => {
       const pushed = await pushPendingNotifications(ctx, push, at);
       if (pushed > 0) console.log(`Pushed ${pushed} browser notification(s).`);
-    } catch (error) {
-      console.error("Browser push failed", { message: message(error) });
-      await recordAppError(ctx, { source: "job", path: "Browser push", message: message(error) }, at);
-    }
+    });
   }
 
   const waConfig = whatsAppConfig(env);
   const whatsapp = deps.whatsapp !== undefined ? deps.whatsapp : waConfig ? taskAlertSender(waConfig) : null;
   if (whatsapp) {
-    try {
+    await runJob(ctx, at, { label: "WhatsApp alerts", path: "WhatsApp alerts", sleep }, async () => {
       const sent = await sendWhatsAppAlerts(ctx, whatsapp, at);
       if (sent > 0) console.log(`Sent ${sent} WhatsApp task alert(s).`);
-    } catch (error) {
-      console.error("WhatsApp alerts failed", { message: message(error) });
-      await recordAppError(ctx, { source: "job", path: "WhatsApp alerts", message: message(error) }, at);
-    }
+    });
   }
 
   const minute = at.getUTCMinutes();
   // Hourly: Auto Renewed (term life) policies whose date passed renewed themselves.
   if (minute === 7) {
-    try {
+    await runJob(ctx, at, { label: "Auto-renewal roll", path: "Auto renewals", sleep }, async () => {
       const rolled = await rollAutoRenewals(ctx, todayInBusinessTz(at));
       if (rolled > 0) console.log(`Moved ${rolled} auto-renewed polic${rolled === 1 ? "y" : "ies"} to next year.`);
-    } catch (error) {
-      console.error("Auto-renewal roll failed", { message: message(error) });
-      await recordAppError(ctx, { source: "job", path: "Auto renewals", message: message(error) }, at);
-    }
+    });
   }
   // Hourly: lost and missed renewals whose date passed move on to next year's calendar.
   if (minute === 7) {
-    try {
+    await runJob(ctx, at, { label: "Missed-renewal roll", path: "Missed renewals", sleep }, async () => {
       const moved = await rollMissedRenewals(ctx, todayInBusinessTz(at));
       if (moved > 0) console.log(`Moved ${moved} lost or missed renewal(s) to next year.`);
-    } catch (error) {
-      console.error("Missed-renewal roll failed", { message: message(error) });
-      await recordAppError(ctx, { source: "job", path: "Missed renewals", message: message(error) }, at);
-    }
+    });
   }
 
   // Hourly: renewal playbook steps whose date has come become reminders (bell + WhatsApp).
   if (minute === 17) {
-    try {
+    await runJob(ctx, at, { label: "Renewal playbooks", path: "Renewal playbooks", sleep }, async () => {
       const steps = await runPlaybooks(ctx, at);
       if (steps > 0) console.log(`Sent ${steps} renewal playbook reminder(s).`);
-    } catch (error) {
-      console.error("Renewal playbooks failed", { message: message(error) });
-      await recordAppError(ctx, { source: "job", path: "Renewal playbooks", message: message(error) }, at);
-    }
+    });
   }
 
   // Daily at 03:40 UTC: leads deleted more than 90 days ago leave the bin.
   if (at.getUTCHours() === 3 && minute === 40) {
-    try {
+    await runJob(ctx, at, { label: "Bin purge", path: "Deleted leads bin", sleep }, async () => {
       const purged = await purgeDeletedLeads(ctx, at);
       if (purged > 0) console.log(`Emptied ${purged} lead(s) from the bin.`);
-    } catch (error) {
-      console.error("Bin purge failed", { message: message(error) });
-      await recordAppError(ctx, { source: "job", path: "Deleted leads bin", message: message(error) }, at);
-    }
+    });
   }
 
   // Hourly: lost clients whose next renewal is near open again as Prospects.
   if (minute === 27) {
-    try {
+    await runJob(ctx, at, { label: "Win-back", path: "Win-back", sleep }, async () => {
       const reopened = await winBackLostLeads(ctx, at);
       if (reopened > 0) console.log(`Reopened ${reopened} lost lead(s) for win-back.`);
-    } catch (error) {
-      console.error("Win-back failed", { message: message(error) });
-      await recordAppError(ctx, { source: "job", path: "Win-back", message: message(error) }, at);
-    }
+    });
   }
 
   if (minute % 15 === 0) {
-    try {
+    await runJob(ctx, at, { label: "App withdrawal sync", path: "App consent sync", sleep }, async () => {
       const stopped = await syncAppWithdrawals(appLeadsFeed, ctx);
       if (stopped > 0) console.log(`Marked ${stopped} lead(s) do-not-contact after app consent was withdrawn.`);
-    } catch (error) {
-      console.error("App withdrawal sync failed", { message: message(error) });
-      await recordAppError(ctx, { source: "job", path: "App consent sync", message: message(error) }, at);
-    }
+    });
   }
 
   if (minute % CHECK_EVERY_MINUTES === 0) {
@@ -198,7 +215,7 @@ export async function runScheduled(env: CloudflareEnv, at = new Date(), deps: Sc
 
   // 03:30 UTC is 09:00 in India.
   if (at.getUTCHours() === 3 && minute === 30) {
-    try {
+    await runJob(ctx, at, { label: "Morning plans", path: "Morning plans", sleep }, async () => {
       const writer: PlanWriter =
         deps.planWriter ??
         (async (person, kind, facts, admin) => {
@@ -221,10 +238,7 @@ export async function runScheduled(env: CloudflareEnv, at = new Date(), deps: Sc
         });
       const plans = await sendDayPlans(ctx, at, writer);
       if (plans > 0) console.log(`Sent ${plans} morning plan(s) and team report(s).`);
-    } catch (error) {
-      console.error("Morning plans failed", { message: message(error) });
-      await recordAppError(ctx, { source: "job", path: "Morning plans", message: message(error) }, at);
-    }
+    });
     try {
       await sendDailySummary(ctx, send, at);
     } catch (error) {
