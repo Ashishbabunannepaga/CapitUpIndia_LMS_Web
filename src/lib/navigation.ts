@@ -69,7 +69,7 @@ export const NAV_SECTIONS: NavSection[] = [
         description: "Tasks admins give and your own to-dos, each with a conversation thread.",
       },
       {
-        title: "Requests desk",
+        title: "Raise a Tech Request",
         href: "/requests",
         icon: Inbox,
         description: "Ask the tech lead for help from a QR code; the approver sets the order and the queue ranks the rest.",
