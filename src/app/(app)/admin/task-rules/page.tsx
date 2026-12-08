@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
-import { requireSession } from "@/lib/auth";
+import { requireTech } from "@/lib/auth";
 import { formatDate } from "@/lib/dates";
 import { REMINDER_LADDER } from "@/server/data/task-reminders";
 import { listTaskRules } from "@/server/data/task-rules";
@@ -22,7 +22,7 @@ const h = (minutes: number) => {
 
 // The admin layout already requires an admin; the data functions check again.
 export default async function TaskRulesPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
-  const { ctx, actor } = await requireSession();
+  const { ctx, actor } = await requireTech();
   const [{ rules, holidays }, { error }] = await Promise.all([listTaskRules(ctx, actor), searchParams]);
 
   return (

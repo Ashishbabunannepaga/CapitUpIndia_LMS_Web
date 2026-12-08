@@ -3,7 +3,7 @@ import "server-only";
 import { and, asc, count, desc, eq, gte, lt, sql } from "drizzle-orm";
 
 import { appErrors, appSettings, healthChecks, notifications, profiles } from "../db/schema";
-import { assertAdmin, type Actor } from "./actor";
+import { assertTech, type Actor } from "./actor";
 import type { DataContext } from "./context";
 
 // Uptime and error monitoring. The per-minute cron (src/worker/scheduled.ts)
@@ -371,7 +371,7 @@ export type HealthSummary = {
 
 /** Everything Admin > System health shows. Admins only. */
 export async function getHealthSummary(ctx: DataContext, actor: Actor, at: Date = new Date()): Promise<HealthSummary> {
-  assertAdmin(actor);
+  assertTech(actor);
   const [day, week, recent, errors, incident] = await Promise.all([
     statsSince(ctx, ago(at, 24 * 60), at),
     statsSince(ctx, ago(at, 7 * 24 * 60), at),
@@ -384,7 +384,7 @@ export async function getHealthSummary(ctx: DataContext, actor: Actor, at: Date 
 
 /** Admin > System health > Send test alert. */
 export async function sendTestAlert(ctx: DataContext, actor: Actor, send: AlertSender): Promise<void> {
-  assertAdmin(actor);
+  assertTech(actor);
   await send({
     kind: "test",
     title: "CapitUp LMS test alert",

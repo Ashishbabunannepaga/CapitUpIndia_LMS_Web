@@ -4,7 +4,7 @@ import { eq, inArray, isNotNull } from "drizzle-orm";
 
 import { leads, profiles } from "../db/schema";
 import type { AppFeedResult, AppLead, AppLeadsSource } from "../appfeed/feed";
-import { assertAdmin, type Actor } from "./actor";
+import { assertTech, type Actor } from "./actor";
 import { auditInsert } from "./audit";
 import type { DataContext } from "./context";
 import { InvalidInputError } from "./errors";
@@ -141,7 +141,7 @@ export function wantsCall(item: AppLead): boolean {
 
 /** Admins: the app's opted-in users, with whether each is already an LMS lead. */
 export async function listAppLeads(source: AppLeadsSource, ctx: DataContext, actor: Actor, force = false): Promise<AppLeadsView> {
-  assertAdmin(actor);
+  assertTech(actor);
   const feed = await source.read(force);
   if (feed.state !== "ok") return feed;
   await applyAppWithdrawals(ctx, feed, actor);
@@ -171,7 +171,7 @@ export async function handOffAppLead(
   appUserId: unknown,
   agentId: string | null,
 ): Promise<AppHandoffResult> {
-  assertAdmin(actor);
+  assertTech(actor);
   if (typeof appUserId !== "string" || !ID.test(appUserId)) throw new InvalidInputError("That app lead link is not valid.");
   const id = appUserId.toLowerCase();
   const existing = await ctx.db.query.leads.findFirst({ where: eq(leads.app_user_id, id) });

@@ -6,7 +6,7 @@ import { isIsoDate } from "@/lib/dates";
 import { isTaskPriority, parseTags, type TaskPriority } from "@/lib/work-tasks";
 
 import { businessHolidays, taskSlaRules } from "../db/schema";
-import { assertAdmin, type Actor } from "./actor";
+import { assertTech, type Actor } from "./actor";
 import type { DataContext } from "./context";
 import { InvalidInputError } from "./errors";
 
@@ -19,7 +19,7 @@ export type TaskRules = {
 };
 
 export async function listTaskRules(ctx: DataContext, actor: Actor): Promise<TaskRules> {
-  assertAdmin(actor);
+  assertTech(actor);
   const [rules, holidays] = await Promise.all([
     ctx.db.select().from(taskSlaRules).orderBy(asc(taskSlaRules.tag), asc(taskSlaRules.priority)),
     ctx.db.select({ date: businessHolidays.date, name: businessHolidays.name }).from(businessHolidays).orderBy(asc(businessHolidays.date)),
@@ -47,7 +47,7 @@ function minutes(value: number, min: number, max: number, label: string): number
 
 /** Adds a rule, or replaces the one for the same tag and priority. */
 export async function saveSlaRule(ctx: DataContext, actor: Actor, input: SlaRuleInput): Promise<void> {
-  assertAdmin(actor);
+  assertTech(actor);
   const tag = parseTags(input.tag)[0];
   if (!tag) throw new InvalidInputError("Give the rule a tag, like claim or kyc.");
   const priority = input.priority && isTaskPriority(input.priority) ? input.priority : null;
@@ -63,12 +63,12 @@ export async function saveSlaRule(ctx: DataContext, actor: Actor, input: SlaRule
 }
 
 export async function deleteSlaRule(ctx: DataContext, actor: Actor, id: number): Promise<void> {
-  assertAdmin(actor);
+  assertTech(actor);
   await ctx.db.delete(taskSlaRules).where(eq(taskSlaRules.id, id));
 }
 
 export async function saveHoliday(ctx: DataContext, actor: Actor, date: string, name: string): Promise<void> {
-  assertAdmin(actor);
+  assertTech(actor);
   if (!isIsoDate(date)) throw new InvalidInputError("Pick a valid date.");
   const label = name.trim().slice(0, 80);
   if (!label) throw new InvalidInputError("Name the holiday.");
@@ -76,6 +76,6 @@ export async function saveHoliday(ctx: DataContext, actor: Actor, date: string, 
 }
 
 export async function deleteHoliday(ctx: DataContext, actor: Actor, date: string): Promise<void> {
-  assertAdmin(actor);
+  assertTech(actor);
   await ctx.db.delete(businessHolidays).where(eq(businessHolidays.date, date));
 }

@@ -8,7 +8,8 @@ import { PageHeader } from "@/components/app-shell/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { requireSession } from "@/lib/auth";
+import { isTech, requireSession } from "@/lib/auth";
+import { ACCESS_LABEL, accessOf } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 import { pipelineAnalytics } from "@/server/data/analytics";
 import { recentSignInFailures } from "@/server/data/sign-in-failures";
@@ -83,7 +84,7 @@ export default async function TeamPage() {
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <AddMemberForm />
+          <AddMemberForm canGrantTech={isTech(actor)} />
         </CardContent>
       </Card>
       <Card className="animate-rise overflow-hidden py-0 [animation-delay:120ms]">
@@ -133,7 +134,7 @@ export default async function TeamPage() {
                           member.role === "ADMIN" ? "border-gold-200 bg-gold-50 text-gold-800" : "border-brand-200 bg-brand-50 text-brand-800"
                         }
                       >
-                        {member.role}
+                        {ACCESS_LABEL[accessOf(member)]}
                       </Badge>
                     </td>
                     <td className="px-4 py-3">
@@ -178,13 +179,18 @@ export default async function TeamPage() {
                     <td className="px-4 py-3 tabular-nums">{joinedFormat.format(new Date(member.created_at))}</td>
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap items-center gap-2">
-                        <MemberControls
-                          key={`${member.role}-${member.is_active}`}
-                          member={member}
-                          isSelf={member.id === actor.id}
-                          twoFactor={twoFactor.has(member.id)}
-                          takers={team.filter((m) => m.is_active && m.id !== member.id).map((m) => ({ id: m.id, full_name: m.full_name }))}
-                        />
+                        {member.is_tech && !isTech(actor) && member.id !== actor.id ? (
+                          <p className="text-xs text-muted-foreground">Managed by the tech team.</p>
+                        ) : (
+                          <MemberControls
+                            key={`${member.role}-${member.is_tech}-${member.is_active}`}
+                            member={member}
+                            isSelf={member.id === actor.id}
+                            viewerIsTech={isTech(actor)}
+                            twoFactor={twoFactor.has(member.id)}
+                            takers={team.filter((m) => m.is_active && m.id !== member.id).map((m) => ({ id: m.id, full_name: m.full_name }))}
+                          />
+                        )}
                         {member.role === "AGENT" ? (
                           <Button asChild size="sm" variant="outline" title={`See ${member.full_name}'s My Day, read-only`}>
                             <Link href={`/admin/team/${member.id}/view`}>

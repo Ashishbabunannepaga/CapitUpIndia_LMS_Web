@@ -5,7 +5,7 @@ import { CheckCircle2, CircleAlert } from "lucide-react";
 import { PageHeader } from "@/components/app-shell/page-header";
 import { Button } from "@/components/ui/button";
 import { MobileInput } from "@/components/ui/mobile-input";
-import { requireSession } from "@/lib/auth";
+import { requireTech } from "@/lib/auth";
 import { CLIENT_REPLY_MAX, getWhatsAppClientReply, listWhatsAppTeam, whatsAppSentToday } from "@/server/data/whatsapp";
 import { whatsAppForwardStatus, whatsAppStatus } from "@/server/whatsapp/client";
 
@@ -15,7 +15,7 @@ export const metadata: Metadata = { title: "WhatsApp" };
 
 // The admin layout already requires an admin; the data functions check again.
 export default async function WhatsAppPage({ searchParams }: { searchParams: Promise<{ error?: string; ok?: string }> }) {
-  const { ctx, actor } = await requireSession();
+  const { ctx, actor } = await requireTech();
   const { env } = await getCloudflareContext({ async: true });
   const [team, sent, clientReply, { error, ok }] = await Promise.all([
     listWhatsAppTeam(ctx, actor),

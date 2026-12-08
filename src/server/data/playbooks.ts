@@ -14,7 +14,7 @@ import {
   taskPlaybooks,
   taskPlaybookSteps,
 } from "../db/schema";
-import { assertAdmin, type Actor } from "./actor";
+import { assertTech, type Actor } from "./actor";
 import { auditInsert } from "./audit";
 import type { DataContext } from "./context";
 import { InvalidInputError } from "./errors";
@@ -41,7 +41,7 @@ export type PlaybookStep = { id: number; day_offset: number; title: string; desc
 export type Playbook = { id: number; name: string; applies_to: (typeof PLAYBOOK_SCOPES)[number]; active: boolean; steps: PlaybookStep[] };
 
 export async function listPlaybooks(ctx: DataContext, actor: Actor): Promise<Playbook[]> {
-  assertAdmin(actor);
+  assertTech(actor);
   return loadPlaybooks(ctx, false);
 }
 
@@ -74,7 +74,7 @@ async function loadPlaybooks(ctx: DataContext, activeOnly: boolean): Promise<Pla
 }
 
 export async function createPlaybook(ctx: DataContext, actor: Actor, name: string, appliesTo: string): Promise<number> {
-  assertAdmin(actor);
+  assertTech(actor);
   const clean = name.trim().slice(0, 80);
   if (!clean) throw new InvalidInputError("Name the playbook.");
   const scope = (PLAYBOOK_SCOPES as readonly string[]).includes(appliesTo) ? (appliesTo as Playbook["applies_to"]) : "any";
@@ -83,7 +83,7 @@ export async function createPlaybook(ctx: DataContext, actor: Actor, name: strin
 }
 
 export async function setPlaybookActive(ctx: DataContext, actor: Actor, id: number, active: boolean): Promise<void> {
-  assertAdmin(actor);
+  assertTech(actor);
   await ctx.db.batch([
     ctx.db.update(taskPlaybooks).set({ active }).where(eq(taskPlaybooks.id, id)),
     auditInsert(ctx, actor, "task_playbooks", id, "UPDATE", { active: !active }, { active }),
@@ -91,14 +91,14 @@ export async function setPlaybookActive(ctx: DataContext, actor: Actor, id: numb
 }
 
 export async function deletePlaybook(ctx: DataContext, actor: Actor, id: number): Promise<void> {
-  assertAdmin(actor);
+  assertTech(actor);
   await ctx.db.delete(taskPlaybooks).where(eq(taskPlaybooks.id, id));
 }
 
 export type StepInput = { day_offset: number; title: string; description?: string; priority?: string; tags?: string };
 
 export async function addPlaybookStep(ctx: DataContext, actor: Actor, playbookId: number, input: StepInput): Promise<void> {
-  assertAdmin(actor);
+  assertTech(actor);
   const offset = Math.round(Number(input.day_offset));
   if (!Number.isFinite(offset) || offset < -365 || offset > 60) throw new InvalidInputError("Days must be between -365 (before the renewal) and 60 (after).");
   const title = input.title.trim().slice(0, 200);
@@ -116,7 +116,7 @@ export async function addPlaybookStep(ctx: DataContext, actor: Actor, playbookId
 }
 
 export async function deletePlaybookStep(ctx: DataContext, actor: Actor, stepId: number): Promise<void> {
-  assertAdmin(actor);
+  assertTech(actor);
   await ctx.db.delete(taskPlaybookSteps).where(eq(taskPlaybookSteps.id, stepId));
 }
 

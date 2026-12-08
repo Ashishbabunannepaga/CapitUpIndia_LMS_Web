@@ -10,7 +10,7 @@ import { MAX_OUTPUT_TOKENS, MODEL_CHAINS } from "@/lib/ai/models";
 import { bulkMappingPrompt } from "@/lib/ai/prompts";
 import { bulkLeadsSchema } from "@/lib/ai/schemas";
 import { friendlyError } from "@/lib/action-errors";
-import { getSession, isAdmin, type Session } from "@/lib/auth";
+import { getSession, isTech, type Session } from "@/lib/auth";
 import { normalizeCompanyName } from "@/lib/company-name";
 import type { LeadStatus, PolicyProduct } from "@/lib/database.types";
 import { todayInBusinessTz } from "@/lib/dates";
@@ -116,13 +116,13 @@ async function mapChunk(
   return byRow;
 }
 
-/** The signed-in admin, or null. */
+/** The signed-in tech team member, or null. Bulk import is a tech-team page. */
 async function adminSession(): Promise<Session | null> {
   const session = await getSession();
-  return session && isAdmin(session.actor) ? session : null;
+  return session && isTech(session.actor) ? session : null;
 }
 
-const ADMINS_ONLY = { ok: false, error: "Only admins can import leads." } as const;
+const ADMINS_ONLY = { ok: false, error: "Only the tech team can import leads." } as const;
 
 async function buildPreview(session: Session, sheet: ParsedSheet, useAi: boolean): Promise<PreviewResult> {
   const today = todayInBusinessTz();

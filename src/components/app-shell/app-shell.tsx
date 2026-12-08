@@ -14,9 +14,11 @@ import { NotificationBell } from "./notification-bell";
 import { OfflineBanner } from "./offline-banner";
 import { QuickLeadButton } from "./quick-lead";
 import { PushBanner } from "./push-notifications";
+import { ACCESS_LABEL, accessOf } from "@/lib/navigation";
+
 import { SidebarNav } from "./sidebar-nav";
 
-type ShellUser = Pick<Profile, "full_name" | "email" | "role">;
+type ShellUser = Pick<Profile, "full_name" | "email" | "role" | "is_tech">;
 
 
 type NotificationItem = Pick<AppNotification, "id" | "kind" | "title" | "body" | "lead_id" | "task_id" | "created_at" | "read_at">;
@@ -50,7 +52,7 @@ function UserPanel({
           <p className="truncate text-sm font-medium text-sidebar-foreground" title={user.email}>
             {user.full_name}
           </p>
-          <p className="mt-0.5 text-xs text-sidebar-foreground/60">{user.role === "ADMIN" ? "Admin" : "Agent"}</p>
+          <p className="mt-0.5 text-xs text-sidebar-foreground/60">{ACCESS_LABEL[accessOf(user)]}</p>
         </div>
       </div>
       <div className="mt-2 flex items-center justify-between border-t border-sidebar-border pt-2">
@@ -107,7 +109,7 @@ function SidebarContents({
       </div>
       {/* overscroll-contain: reaching the end of the menu must not start scrolling the page behind it. */}
       <div data-sidebar-scroll className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        <SidebarNav role={user.role} badges={badges} onNavigate={onNavigate} />
+        <SidebarNav access={accessOf(user)} badges={badges} onNavigate={onNavigate} />
       </div>
       <div className="relative">
         <UserPanel

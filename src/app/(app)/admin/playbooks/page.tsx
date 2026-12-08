@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
-import { requireSession } from "@/lib/auth";
+import { requireTech } from "@/lib/auth";
 import { listPlaybooks, OPEN_DAYS } from "@/server/data/playbooks";
 
 import { addStepAction, createPlaybookAction, deletePlaybookAction, deleteStepAction, togglePlaybookAction } from "./actions";
@@ -18,7 +18,7 @@ const when = (offset: number) =>
 
 // The admin layout already requires an admin; the data functions check again.
 export default async function PlaybooksPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
-  const { ctx, actor } = await requireSession();
+  const { ctx, actor } = await requireTech();
   const [books, { error }] = await Promise.all([listPlaybooks(ctx, actor), searchParams]);
 
   return (

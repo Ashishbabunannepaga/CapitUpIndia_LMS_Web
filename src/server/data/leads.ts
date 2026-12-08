@@ -53,7 +53,7 @@ import {
   profiles,
   renewalMilestoneOffsets,
 } from "../db/schema";
-import { isAdmin, assertAdmin, type Actor } from "./actor";
+import { isAdmin, assertAdmin, assertTech, type Actor } from "./actor";
 import { auditInsert, changed } from "./audit";
 import type { DataContext } from "./context";
 import { deleteLeadToBin } from "./data-safety";
@@ -668,7 +668,7 @@ export async function getLeadEvents(ctx: DataContext, actor: Actor, leadId: numb
 
 /** Every lead sharing a company name with a flagged duplicate, oldest first. Admins only. */
 export async function listDuplicateGroups(ctx: DataContext, actor: Actor): Promise<Lead[]> {
-  assertAdmin(actor);
+  assertTech(actor);
   const flagged = ctx.db
     .selectDistinct({ name: leads.client_name_normalized })
     .from(leads)

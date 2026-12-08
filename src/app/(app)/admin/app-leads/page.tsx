@@ -7,7 +7,7 @@ import { PageHeader } from "@/components/app-shell/page-header";
 import { Empty, Initials, ResultNote, Tag } from "@/components/office/office-bits";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/native-select";
-import { requireSession } from "@/lib/auth";
+import { requireTech } from "@/lib/auth";
 import { getTeam } from "@/lib/leads";
 import { appLeadsFeed } from "@/server/appfeed/feed";
 import { listAppLeads, wantsCall, type AppLeadRow } from "@/server/data/app-leads";
@@ -39,7 +39,7 @@ function daysUntil(date: string | null | undefined): number | null {
 // The admin layout already requires an admin; listAppLeads checks again.
 export default async function AppLeadsPage({ searchParams }: PageProps<"/admin/app-leads">) {
   const params = await searchParams;
-  const { ctx, actor } = await requireSession();
+  const { ctx, actor } = await requireTech();
   const [view, team] = await Promise.all([listAppLeads(appLeadsFeed, ctx, actor), getTeam()]);
   const agents = team.filter((m) => m.is_active).map(({ id, full_name }) => ({ id, full_name }));
 

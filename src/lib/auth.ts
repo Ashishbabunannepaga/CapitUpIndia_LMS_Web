@@ -5,7 +5,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
 import type { Profile } from "@/lib/database.types";
-import { resolveActor, type Actor, type ActorResult } from "@/server/data/actor";
+import { isTech, resolveActor, type Actor, type ActorResult } from "@/server/data/actor";
 import { getDataContext, type DataContext } from "@/server/data/context";
 import { hasTwoFactor, twoFactorRequired } from "@/server/data/users";
 
@@ -45,6 +45,19 @@ export async function requireAdmin(): Promise<Profile> {
     redirect("/my-day");
   }
   return profile;
+}
+
+export { isTech };
+
+/**
+ * For tech-team pages (see TECH_PAGES in src/lib/navigation.ts): the session,
+ * or plain admins and agents are sent back to My Day. The data layer checks
+ * the same rule on every read and write.
+ */
+export async function requireTech(): Promise<Session> {
+  const session = await requireSession();
+  if (!isTech(session.actor)) redirect("/my-day");
+  return session;
 }
 
 export type Session = { ctx: DataContext; actor: Actor };

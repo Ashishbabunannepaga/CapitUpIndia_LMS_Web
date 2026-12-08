@@ -11,14 +11,14 @@ import {
 } from "@/components/leads/lead-detail-actions";
 import { formatDate, formatDateTime } from "@/lib/dates";
 import { getTeam, withAgentNames, type LeadWithAgent } from "@/lib/leads";
-import { requireSession } from "@/lib/auth";
+import { requireTech } from "@/lib/auth";
 import { listDuplicateGroups } from "@/server/data/leads";
 
 export const metadata: Metadata = { title: "Duplicates" };
 
 // The admin layout already requires an admin; listDuplicateGroups checks again.
 export default async function DuplicatesPage() {
-  const { ctx, actor } = await requireSession();
+  const { ctx, actor } = await requireTech();
   const [related, team] = await Promise.all([listDuplicateGroups(ctx, actor), getTeam()]);
   const leads = await withAgentNames(related);
 

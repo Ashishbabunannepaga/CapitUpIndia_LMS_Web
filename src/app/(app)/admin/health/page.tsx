@@ -5,7 +5,7 @@ import { AlertTriangle, BellRing, HeartPulse, ListChecks } from "lucide-react";
 import { Panel, StatCard } from "@/components/analytics/charts";
 import { TestAlertButton } from "@/components/admin/test-alert-button";
 import { PageHeader } from "@/components/app-shell/page-header";
-import { requireSession } from "@/lib/auth";
+import { requireTech } from "@/lib/auth";
 import { formatDateTime, nowMs } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 import { CHECK_EVERY_MINUTES, getHealthSummary, type HealthStats } from "@/server/data/monitoring";
@@ -32,7 +32,7 @@ function uptimeHint(s: HealthStats): string {
 
 // The admin layout already requires an admin; the data function checks again.
 export default async function SystemHealthPage() {
-  const { ctx, actor } = await requireSession();
+  const { ctx, actor } = await requireTech();
   const now = nowMs();
   const [summary, { env }] = await Promise.all([getHealthSummary(ctx, actor, new Date(now)), getCloudflareContext({ async: true })]);
   const channels = configuredChannels(env);

@@ -4,7 +4,7 @@ import { and, asc, count, eq, like } from "drizzle-orm";
 import { z } from "zod";
 
 import { authAccount, authTwoFactor, authUser, authVerification, profiles } from "../db/schema";
-import { assertAdmin, type Actor } from "./actor";
+import { assertAdmin, assertTech, isTech, type Actor } from "./actor";
 import { auditInsert } from "./audit";
 import type { DataContext } from "./context";
 import { countBook, handOverBook } from "./leads";
@@ -16,7 +16,10 @@ import { AccessDeniedError, InvalidInputError, isTriggerError } from "./errors";
 //   * only admins create accounts, change roles, deactivate or reset passwords;
 //   * a password an admin set (new account or reset) must be replaced by the
 //     user before they can do anything else (must_change_password);
-//   * there is always at least one active admin (also a D1 trigger).
+//   * there is always at least one active admin (also a D1 trigger);
+//   * the tech team (an ADMIN with is_tech) is managed only by the tech team:
+//     a plain admin cannot grant it, or change, disable or reset a tech
+//     account, and there is always at least one active tech team member.
 
 const LAST_ADMIN = "The last active admin cannot be removed";
 const SETUP_ACTOR_ID = "setup";
@@ -34,9 +37,25 @@ const fullNameSchema = z
 export const newUserSchema = z.object({
   email: z.string().trim().toLowerCase().pipe(z.email("Enter a valid email address.")),
   fullName: fullNameSchema,
-  role: z.enum(["ADMIN", "AGENT"]).default("AGENT"),
+  /** TECH = an ADMIN on the tech team (profiles.is_tech). */
+  role: z.enum(["ADMIN", "AGENT", "TECH"]).default("AGENT"),
   password: passwordSchema,
 });
+
+/** Only the tech team may touch a tech team account. */
+function assertCanManage(actor: Actor, member: Pick<TeamMember, "is_tech">): void {
+  if (member.is_tech && !isTech(actor)) throw new AccessDeniedError("Only the tech team can change a tech team account.");
+}
+
+async function activeTechCount(ctx: DataContext): Promise<number> {
+  const [{ n }] = await ctx.db
+    .select({ n: count() })
+    .from(profiles)
+    .where(and(eq(profiles.role, "ADMIN"), eq(profiles.is_tech, true), eq(profiles.is_active, true)));
+  return n;
+}
+
+const LAST_TECH = "Keep at least one active tech team member.";
 
 function parse<T>(schema: z.ZodType<T>, input: unknown): T {
   const result = schema.safeParse(input);
@@ -65,6 +84,7 @@ export async function listActiveAgents(ctx: DataContext, actor: Actor): Promise<
 export async function createUser(ctx: DataContext, actor: Actor, input: unknown): Promise<TeamMember> {
   assertAdmin(actor);
   const data = parse(newUserSchema, input);
+  if (data.role === "TECH") assertTech(actor);
   const auth = await ctx.auth.$context;
 
   if (await auth.internalAdapter.findUserByEmail(data.email)) {
@@ -89,7 +109,8 @@ export async function createUser(ctx: DataContext, actor: Actor, input: unknown)
         id: user.id,
         email: data.email,
         full_name: data.fullName,
-        role: data.role,
+        role: data.role === "AGENT" ? "AGENT" : "ADMIN",
+        is_tech: data.role === "TECH",
         must_change_password: actor.id !== SETUP_ACTOR_ID,
       })
       .returning();
@@ -109,8 +130,9 @@ export async function createFirstAdmin(ctx: DataContext, input: unknown): Promis
   const [{ total }] = await ctx.db.select({ total: count() }).from(profiles);
   if (total > 0) throw new AccessDeniedError("This app is already set up. Ask an admin for an account.");
   const data = parse(newUserSchema, input);
-  const bootstrap = { id: SETUP_ACTOR_ID, role: "ADMIN" } as Actor;
-  return createUser(ctx, bootstrap, { ...data, role: "ADMIN" });
+  // Whoever sets the app up runs it, so the first account is the tech team.
+  const bootstrap = { id: SETUP_ACTOR_ID, role: "ADMIN", is_tech: true } as Actor;
+  return createUser(ctx, bootstrap, { ...data, role: "TECH" });
 }
 
 /**
@@ -121,7 +143,7 @@ export async function resetPassword(ctx: DataContext, actor: Actor, userId: stri
   assertAdmin(actor);
   const value = parse(passwordSchema, password);
   const auth = await ctx.auth.$context;
-  await findMember(ctx, userId);
+  assertCanManage(actor, await findMember(ctx, userId));
   await auth.internalAdapter.updatePassword(userId, await auth.password.hash(value));
   await ctx.db.update(profiles).set({ must_change_password: true }).where(eq(profiles.id, userId));
   await auth.internalAdapter.deleteUserSessions(userId);
@@ -190,7 +212,9 @@ export async function deactivateUser(
   assertAdmin(actor);
   const member = await findMember(ctx, userId);
   if (userId === actor.id) throw new AccessDeniedError("You can't disable your own account.");
+  assertCanManage(actor, member);
   if (!member.is_active) return { leads: 0, tasks: 0 };
+  if (member.is_tech && (await activeTechCount(ctx)) <= 1) throw new AccessDeniedError(LAST_TECH);
   // Refuse before moving anything if this would remove the last admin.
   if (member.role === "ADMIN") {
     const [{ admins }] = await ctx.db
@@ -211,7 +235,9 @@ export async function deactivateUser(
  */
 export async function setActive(ctx: DataContext, actor: Actor, userId: string, active: boolean): Promise<void> {
   assertAdmin(actor);
-  await findMember(ctx, userId);
+  const member = await findMember(ctx, userId);
+  assertCanManage(actor, member);
+  if (!active && member.is_tech && member.is_active && (await activeTechCount(ctx)) <= 1) throw new AccessDeniedError(LAST_TECH);
   if (!active) {
     const book = await countBook(ctx, actor, userId);
     if (book.leads > 0 || book.tasks > 0) {
@@ -235,10 +261,18 @@ async function applyActive(ctx: DataContext, userId: string, active: boolean): P
 
 export async function setRole(ctx: DataContext, actor: Actor, userId: string, role: unknown): Promise<void> {
   assertAdmin(actor);
-  const value = parse(z.enum(["ADMIN", "AGENT"], "Pick a role."), role);
-  await findMember(ctx, userId);
+  const value = parse(z.enum(["ADMIN", "AGENT", "TECH"], "Pick a role."), role);
+  const member = await findMember(ctx, userId);
+  assertCanManage(actor, member);
+  if (value === "TECH") assertTech(actor);
+  if (member.is_tech && value !== "TECH" && member.is_active && (await activeTechCount(ctx)) <= 1) {
+    throw new AccessDeniedError(LAST_TECH);
+  }
   try {
-    await ctx.db.update(profiles).set({ role: value }).where(eq(profiles.id, userId));
+    await ctx.db
+      .update(profiles)
+      .set({ role: value === "AGENT" ? "AGENT" : "ADMIN", is_tech: value === "TECH" })
+      .where(eq(profiles.id, userId));
   } catch (error) {
     if (isTriggerError(error, LAST_ADMIN)) throw new AccessDeniedError("Keep at least one active admin.");
     throw error;
@@ -249,7 +283,8 @@ export async function setRole(ctx: DataContext, actor: Actor, userId: string, ro
 export async function renameUser(ctx: DataContext, actor: Actor, userId: string, fullName: unknown): Promise<void> {
   if (actor.id !== userId) assertAdmin(actor);
   const value = parse(fullNameSchema, fullName);
-  await findMember(ctx, userId);
+  const member = await findMember(ctx, userId);
+  if (actor.id !== userId) assertCanManage(actor, member);
   await ctx.db.update(profiles).set({ full_name: value }).where(eq(profiles.id, userId));
 }
 
@@ -291,7 +326,7 @@ export async function listTwoFactorUsers(ctx: DataContext, actor: Actor): Promis
 export async function resetTwoFactor(ctx: DataContext, actor: Actor, userId: string): Promise<void> {
   assertAdmin(actor);
   if (actor.id === userId) throw new AccessDeniedError("Ask another admin to reset your two-step sign-in.");
-  await findMember(ctx, userId);
+  assertCanManage(actor, await findMember(ctx, userId));
   await ctx.db.batch([
     ctx.db.update(authUser).set({ twoFactorEnabled: false, updatedAt: new Date() }).where(eq(authUser.id, userId)),
     ctx.db.delete(authTwoFactor).where(eq(authTwoFactor.userId, userId)),
