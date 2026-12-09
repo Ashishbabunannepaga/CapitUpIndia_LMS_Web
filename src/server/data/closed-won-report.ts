@@ -95,11 +95,46 @@ export type ClosedWonRow = {
   policy_doc_name: string;
 };
 
+export type ClosedWonTotals = {
+  closings: number;
+  newClients: number;
+  renewals: number;
+  premium: number;
+  sumInsured: number;
+  withPolicyDoc: number;
+  /** Closings with no policy check: set Closed Won directly by an admin, or brought in by an import. */
+  notChecked: number;
+};
+
 export type ClosedWonMonth = {
   month: string;
   rows: ClosedWonRow[];
-  totals: { closings: number; newClients: number; renewals: number; premium: number; withPolicyDoc: number };
+  totals: ClosedWonTotals;
 };
+
+/** Corporate or Retail on the Closed Won page's toggle; null = both. */
+export type BusinessFilter = "Corporate" | "Retail" | null;
+
+export function parseBusinessFilter(value: unknown): BusinessFilter {
+  return value === "Corporate" || value === "Retail" ? value : null;
+}
+
+export function filterByBusiness(rows: ClosedWonRow[], business: BusinessFilter): ClosedWonRow[] {
+  return business ? rows.filter((r) => r.business_type === business) : rows;
+}
+
+/** The totals of some closings (the whole month, or one side of the Retail / Corporate toggle). */
+export function summarizeClosings(rows: ClosedWonRow[]): ClosedWonTotals {
+  return {
+    closings: rows.length,
+    newClients: rows.filter((r) => r.kind === "won").length,
+    renewals: rows.filter((r) => r.kind === "renewal").length,
+    premium: rows.reduce((sum, r) => sum + (r.premium ?? 0), 0),
+    sumInsured: rows.reduce((sum, r) => sum + (r.sum_insured ?? 0), 0),
+    withPolicyDoc: rows.filter((r) => r.has_policy_doc).length,
+    notChecked: rows.filter((r) => r.verification === "not_checked").length,
+  };
+}
 
 /** Every Closed Won closing of `month`, newest first, with its policy details. Admins only. */
 export async function closedWonInMonth(ctx: DataContext, actor: Actor, month: string = currentMonth()): Promise<ClosedWonMonth> {
@@ -167,15 +202,5 @@ export async function closedWonInMonth(ctx: DataContext, actor: Actor, month: st
     policy_doc_name: r.policy_doc_path ? r.policy_doc_name : "",
   }));
 
-  return {
-    month,
-    rows: out,
-    totals: {
-      closings: out.length,
-      newClients: out.filter((r) => r.kind === "won").length,
-      renewals: out.filter((r) => r.kind === "renewal").length,
-      premium: out.reduce((sum, r) => sum + (r.premium ?? 0), 0),
-      withPolicyDoc: out.filter((r) => r.has_policy_doc).length,
-    },
-  };
+  return { month, rows: out, totals: summarizeClosings(out) };
 }

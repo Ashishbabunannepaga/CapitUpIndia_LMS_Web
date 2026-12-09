@@ -13,7 +13,16 @@ import type { LeadStatus } from "@/lib/database.types";
 import { formatDate } from "@/lib/dates";
 import { VERIFICATION_LABELS } from "@/lib/reports/closed-won-report";
 import { cn } from "@/lib/utils";
-import { closedWonInMonth, currentMonth, isMonth, shiftMonth } from "@/server/data/closed-won-report";
+import {
+  closedWonInMonth,
+  currentMonth,
+  filterByBusiness,
+  isMonth,
+  parseBusinessFilter,
+  shiftMonth,
+  summarizeClosings,
+  type BusinessFilter,
+} from "@/server/data/closed-won-report";
 
 export const metadata: Metadata = { title: "Closed Won by month" };
 
@@ -32,10 +41,25 @@ export default async function ClosedWonPage({ searchParams }: PageProps<"/admin/
   const thisMonth = currentMonth();
   const asked = param(query.month);
   const month = isMonth(asked) && asked <= thisMonth ? asked : thisMonth;
+  const business = parseBusinessFilter(param(query.business));
   const report = await closedWonInMonth(ctx, actor, month);
-  const { totals, rows } = report;
+  const rows = filterByBusiness(report.rows, business);
+  const totals = summarizeClosings(rows);
   const prev = shiftMonth(month, -1);
   const next = shiftMonth(month, 1);
+  const href = (m: string, b: BusinessFilter = business) => {
+    const params = new URLSearchParams();
+    if (m !== thisMonth) params.set("month", m);
+    if (b) params.set("business", b);
+    const qs = params.toString();
+    return qs ? `/admin/closed-won?${qs}` : "/admin/closed-won";
+  };
+  const sides: { label: string; value: BusinessFilter; count: number }[] = [
+    { label: "All", value: null, count: report.rows.length },
+    { label: "Retail", value: "Retail", count: filterByBusiness(report.rows, "Retail").length },
+    { label: "Corporate", value: "Corporate", count: filterByBusiness(report.rows, "Corporate").length },
+  ];
+  const which = business ? `${business.toLowerCase()} ` : "";
 
   return (
     <>
@@ -47,7 +71,7 @@ export default async function ClosedWonPage({ searchParams }: PageProps<"/admin/
           <Button asChild variant="outline" size="sm">
             <a href={`/admin/closed-won/export?month=${month}`} download>
               <Download />
-              Excel
+              Excel (dashboard, retail, corporate)
             </a>
           </Button>
         }
@@ -55,12 +79,13 @@ export default async function ClosedWonPage({ searchParams }: PageProps<"/admin/
 
       <nav aria-label="Month" className="mb-4 flex flex-wrap items-center gap-2">
         <Button asChild variant="outline" size="sm">
-          <Link href={`/admin/closed-won?month=${prev}`} rel="prev">
+          <Link href={href(prev)} rel="prev">
             <ChevronLeft />
             {monthLabel(prev)}
           </Link>
         </Button>
         <form method="get" className="flex items-center gap-2">
+          {business ? <input type="hidden" name="business" value={business} /> : null}
           <input
             type="month"
             name="month"
@@ -75,7 +100,7 @@ export default async function ClosedWonPage({ searchParams }: PageProps<"/admin/
         </form>
         {month < thisMonth ? (
           <Button asChild variant="outline" size="sm">
-            <Link href={`/admin/closed-won?month=${next}`} rel="next">
+            <Link href={href(next)} rel="next">
               {monthLabel(next)}
               <ChevronRight />
             </Link>
@@ -83,10 +108,26 @@ export default async function ClosedWonPage({ searchParams }: PageProps<"/admin/
         ) : null}
         {month !== thisMonth ? (
           <Button asChild variant="ghost" size="sm">
-            <Link href="/admin/closed-won">This month</Link>
+            <Link href={href(thisMonth)}>This month</Link>
           </Button>
         ) : null}
       </nav>
+
+      <div role="group" aria-label="Retail or Corporate" className="mb-4 inline-flex rounded-lg border bg-card p-1">
+        {sides.map((side) => (
+          <Link
+            key={side.label}
+            href={href(month, side.value)}
+            aria-current={business === side.value ? "page" : undefined}
+            className={cn(
+              "rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
+              business === side.value ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {side.label} <span className="tabular-nums opacity-80">{side.count}</span>
+          </Link>
+        ))}
+      </div>
 
       <div className="stagger mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
         <StatCard label="Closed Won" value={totals.closings} tone="success" quiet={totals.closings === 0} />
@@ -98,7 +139,7 @@ export default async function ClosedWonPage({ searchParams }: PageProps<"/admin/
       {/* Phones: one card per closing; wider screens get the table. */}
       <ul className="space-y-3 md:hidden">
         {rows.length === 0 ? (
-          <li className="surface p-6 text-center text-sm text-muted-foreground">No policies closed as Closed Won in {monthLabel(month)} yet.</li>
+          <li className="surface p-6 text-center text-sm text-muted-foreground">No {which}policies closed as Closed Won in {monthLabel(month)} yet.</li>
         ) : (
           rows.map((r) => (
             <li key={r.transaction_id} className="surface space-y-2 p-4 text-sm">
@@ -188,7 +229,7 @@ export default async function ClosedWonPage({ searchParams }: PageProps<"/admin/
               {rows.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="px-4 py-10 text-center text-sm text-muted-foreground">
-                    No policies closed as Closed Won in {monthLabel(month)} yet.
+                    No {which}policies closed as Closed Won in {monthLabel(month)} yet.
                   </td>
                 </tr>
               ) : (

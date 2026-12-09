@@ -8,7 +8,18 @@ import { NAV_SECTIONS, navForRole } from "@/lib/navigation";
 
 import { leadTransactions } from "../../db/schema";
 import { AccessDeniedError, InvalidInputError } from "../errors";
-import { closedWonInMonth, countClosedWonInMonth, currentMonth, shiftMonth } from "../closed-won-report";
+import { closedWonSheets, closedWonXlsx } from "@/lib/reports/closed-won-report";
+import { readSheet } from "read-excel-file/node";
+
+import {
+  closedWonInMonth,
+  countClosedWonInMonth,
+  currentMonth,
+  filterByBusiness,
+  parseBusinessFilter,
+  shiftMonth,
+  summarizeClosings,
+} from "../closed-won-report";
 import { createLead, setLeadStatus } from "../leads";
 import { confirmPolicy, uploadPolicy } from "../policies";
 import { policyDocument } from "../transactions";
@@ -31,11 +42,11 @@ afterAll(async () => {
   await w?.dispose();
 });
 
-async function closeWithPolicy(name: string, premium: number) {
+async function closeWithPolicy(name: string, premium: number, business_type: "Corporate" | "Retail" = "Corporate") {
   const due = addDays(today, 20);
   const id = await createLead(w.ctx, w.amit, {
     client_name: name,
-    business_type: "Corporate",
+    business_type,
     policy_product: "Health",
     renewal_date: due,
     status: "Quoted",
@@ -126,5 +137,35 @@ describe("monthly Closed Won", () => {
     expect(hrefs("ADMIN")).toContain(href);
     expect(hrefs("TECH")).toContain(href);
     expect(hrefs("AGENT")).not.toContain(href);
+  });
+
+  it("splits the month into Retail and Corporate for the toggle", async () => {
+    await closeWithPolicy("Suresh Babu (Motor)", 12000, "Retail");
+    const report = await closedWonInMonth(w.ctx, w.admin, month);
+    // This month now: Lakshmi Foods and Override Traders (Corporate), Suresh Babu (Retail).
+    expect(filterByBusiness(report.rows, parseBusinessFilter("Retail")).map((r) => r.client_name)).toEqual(["Suresh Babu (Motor)"]);
+    expect(summarizeClosings(filterByBusiness(report.rows, "Corporate"))).toMatchObject({ closings: 2, premium: 30000, notChecked: 1 });
+    expect(parseBusinessFilter("anything")).toBeNull();
+    expect(filterByBusiness(report.rows, null)).toHaveLength(3);
+  });
+
+  it("downloads as Dashboard, Retail and Corporate sheets", async () => {
+    const report = await closedWonInMonth(w.ctx, w.admin, month);
+    const sheets = closedWonSheets(report);
+    expect(sheets.map((s) => s.name)).toEqual(["Dashboard", "Retail", "Corporate"]);
+    const dash = sheets[0].rows;
+    expect(dash[0].slice(1)).toEqual(["All", "Retail", "Corporate"]);
+    const line = (label: string) => dash.find((r) => String(r[0]).startsWith(label));
+    expect(line("Closings")?.slice(1)).toEqual([3, 1, 2]);
+    expect(line("Premium")?.slice(1)).toEqual([42000, 12000, 30000]);
+    expect(line("Not checked")?.slice(1)).toEqual([1, 0, 1]);
+    expect(dash.find((r) => r[0] === today)?.slice(1)).toEqual([3, 1, 2]);
+    expect(sheets[1].rows).toHaveLength(2);
+    expect(sheets[2].rows).toHaveLength(3);
+    expect(sheets[2].rows[0][0]).toBe("Closed on");
+
+    // A real .xlsx: the first sheet opens as the dashboard.
+    const matrix = await readSheet(Buffer.from(closedWonXlsx(report)));
+    expect(String(matrix[0][0])).toMatch(/^Closed Won · /);
   });
 });
