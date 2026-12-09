@@ -95,42 +95,115 @@ export default async function ClosedWonPage({ searchParams }: PageProps<"/admin/
         <StatCard label="Policy copies uploaded" value={`${totals.withPolicyDoc} of ${totals.closings}`} />
       </div>
 
-      <div className="overflow-hidden rounded-2xl border bg-card shadow-card">
+      {/* Phones: one card per closing; wider screens get the table. */}
+      <ul className="space-y-3 md:hidden">
+        {rows.length === 0 ? (
+          <li className="surface p-6 text-center text-sm text-muted-foreground">No policies closed as Closed Won in {monthLabel(month)} yet.</li>
+        ) : (
+          rows.map((r) => (
+            <li key={r.transaction_id} className="surface space-y-2 p-4 text-sm">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <LeadLink href={`/leads/${r.lead_id}`} className="font-medium hover:text-primary hover:underline">
+                    {r.client_name}
+                  </LeadLink>
+                  <p className="text-xs text-muted-foreground tabular-nums">
+                    {[r.client_code, leadCode(r.lead_id)].filter(Boolean).join(" · ")}
+                  </p>
+                </div>
+                <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{formatDate(r.transaction_date)}</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <StatusBadge status={r.current_status as LeadStatus} />
+                <span
+                  className={cn(
+                    "rounded px-1.5 py-0.5 text-[11px] font-medium",
+                    r.kind === "renewal" ? "bg-sky-50 text-sky-700" : "bg-emerald-50 text-emerald-700",
+                  )}
+                >
+                  {r.kind === "renewal" ? "Renewal" : "New client"}
+                </span>
+              </div>
+              <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
+                <dt className="text-muted-foreground">Product</dt>
+                <dd>{[r.product, r.business_type, r.sub_product].filter(Boolean).join(" · ")}</dd>
+                <dt className="text-muted-foreground">Agent</dt>
+                <dd>{r.agent_name ?? "Unassigned"}</dd>
+                <dt className="text-muted-foreground">Policy</dt>
+                <dd className="break-words">
+                  {[r.insurer, r.policy_number].filter(Boolean).join(" · ") || "Not recorded"}
+                  {r.policy_start_date || r.policy_end_date ? (
+                    <span className="block tabular-nums">
+                      {formatDate(r.policy_start_date)} – {formatDate(r.policy_end_date)}
+                    </span>
+                  ) : null}
+                  <span className="block text-muted-foreground">{VERIFICATION_LABELS[r.verification] ?? r.verification}</span>
+                </dd>
+                <dt className="text-muted-foreground">Premium</dt>
+                <dd className="tabular-nums">
+                  {inr(r.premium) || "-"}
+                  {r.sum_insured !== null ? <span className="text-muted-foreground"> · SI {inr(r.sum_insured)}</span> : null}
+                </dd>
+                <dt className="text-muted-foreground">POC</dt>
+                <dd className="break-words">
+                  {r.poc_name || "-"}
+                  {r.poc_contact_number ? (
+                    <a href={`tel:${r.poc_contact_number}`} className="block text-primary tabular-nums">
+                      {r.poc_contact_number}
+                    </a>
+                  ) : null}
+                </dd>
+              </dl>
+              {r.has_policy_doc ? (
+                <Button asChild variant="outline" size="sm" className="w-full">
+                  <a href={`/leads/${r.lead_id}/policy?t=${r.transaction_id}`} download title={r.policy_doc_name}>
+                    <FileText />
+                    Download policy
+                  </a>
+                </Button>
+              ) : (
+                <p className="text-xs text-muted-foreground">Policy copy not uploaded</p>
+              )}
+            </li>
+          ))
+        )}
+      </ul>
+
+      <div className="hidden overflow-hidden rounded-2xl border bg-card shadow-card md:block">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[1100px] text-sm">
+          <table className="w-full min-w-[980px] text-sm">
             <thead className="border-b bg-muted/50 text-left text-xs font-medium text-muted-foreground">
               <tr>
-                <th className="px-4 py-3">Closed on</th>
-                <th className="px-4 py-3">Client</th>
-                <th className="px-4 py-3">Product</th>
-                <th className="px-4 py-3">Agent</th>
-                <th className="px-4 py-3">Insurer · Policy no.</th>
-                <th className="px-4 py-3">Policy period</th>
-                <th className="px-4 py-3 text-right">Premium</th>
-                <th className="px-4 py-3 text-right">Sum insured</th>
-                <th className="px-4 py-3">POC</th>
-                <th className="px-4 py-3">Status now</th>
-                <th className="px-4 py-3">Policy copy</th>
+                <th className="px-3 py-3">Closed on</th>
+                <th className="px-3 py-3">Client</th>
+                <th className="px-3 py-3">Product</th>
+                <th className="px-3 py-3">Agent</th>
+                <th className="px-3 py-3">Policy</th>
+                <th className="px-3 py-3 text-right">Premium · Sum insured</th>
+                <th className="px-3 py-3">POC</th>
+                <th className="px-3 py-3">Policy copy</th>
               </tr>
             </thead>
             <tbody className="divide-y">
               {rows.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="px-4 py-10 text-center text-sm text-muted-foreground">
+                  <td colSpan={8} className="px-4 py-10 text-center text-sm text-muted-foreground">
                     No policies closed as Closed Won in {monthLabel(month)} yet.
                   </td>
                 </tr>
               ) : (
                 rows.map((r) => (
                   <tr key={r.transaction_id} className="align-top">
-                    <td className="px-4 py-3 whitespace-nowrap tabular-nums">{formatDate(r.transaction_date)}</td>
-                    <td className="max-w-64 px-4 py-3">
+                    <td className="px-3 py-3 whitespace-nowrap">
+                      <span className="tabular-nums">{formatDate(r.transaction_date)}</span>
+                      <StatusBadge status={r.current_status as LeadStatus} className="mt-1.5 flex w-fit" />
+                    </td>
+                    <td className="max-w-60 px-3 py-3">
                       <LeadLink href={`/leads/${r.lead_id}`} className="font-medium hover:text-primary hover:underline">
                         {r.client_name}
                       </LeadLink>
-                      <span className="block text-xs text-muted-foreground tabular-nums">
-                        {[r.client_code, leadCode(r.lead_id)].filter(Boolean).join(" · ")}
-                      </span>
+                      {r.client_code ? <span className="block text-xs whitespace-nowrap text-muted-foreground tabular-nums">{r.client_code}</span> : null}
+                      <span className="block text-xs whitespace-nowrap text-muted-foreground tabular-nums">{leadCode(r.lead_id)}</span>
                       <span
                         className={cn(
                           "mt-1 inline-block rounded px-1.5 py-0.5 text-[11px] font-medium",
@@ -140,42 +213,41 @@ export default async function ClosedWonPage({ searchParams }: PageProps<"/admin/
                         {r.kind === "renewal" ? "Renewal" : "New client"}
                       </span>
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-3 py-3">
                       {r.product}
                       <span className="block text-xs text-muted-foreground">
                         {[r.business_type, r.sub_product].filter(Boolean).join(" · ")}
                       </span>
                     </td>
-                    <td className="px-4 py-3 whitespace-nowrap">{r.agent_name ?? <span className="text-muted-foreground">Unassigned</span>}</td>
-                    <td className="max-w-56 px-4 py-3">
-                      {r.insurer || <span className="text-muted-foreground">-</span>}
+                    <td className="px-3 py-3 whitespace-nowrap">{r.agent_name ?? <span className="text-muted-foreground">Unassigned</span>}</td>
+                    <td className="max-w-64 px-3 py-3">
+                      {r.insurer || <span className="text-muted-foreground">Insurer not recorded</span>}
                       {r.policy_number ? <span className="block text-xs break-all text-muted-foreground">{r.policy_number}</span> : null}
-                    </td>
-                    <td className="px-4 py-3 whitespace-nowrap tabular-nums">
                       {r.policy_start_date || r.policy_end_date ? (
-                        <>
+                        <span className="block text-xs whitespace-nowrap tabular-nums">
                           {formatDate(r.policy_start_date)} – {formatDate(r.policy_end_date)}
-                        </>
-                      ) : (
-                        <span className="text-muted-foreground">-</span>
-                      )}
+                        </span>
+                      ) : null}
                       <span className="block text-xs text-muted-foreground">{VERIFICATION_LABELS[r.verification] ?? r.verification}</span>
                     </td>
-                    <td className="px-4 py-3 text-right whitespace-nowrap tabular-nums">{inr(r.premium) || "-"}</td>
-                    <td className="px-4 py-3 text-right whitespace-nowrap tabular-nums">{inr(r.sum_insured) || "-"}</td>
-                    <td className="max-w-52 px-4 py-3">
+                    <td className="px-3 py-3 text-right whitespace-nowrap tabular-nums">
+                      {inr(r.premium) || "-"}
+                      <span className="block text-xs text-muted-foreground">{r.sum_insured === null ? "" : `SI ${inr(r.sum_insured)}`}</span>
+                    </td>
+                    <td className="max-w-48 px-3 py-3">
                       {r.poc_name || <span className="text-muted-foreground">-</span>}
                       {r.poc_contact_number ? (
-                        <a href={`tel:${r.poc_contact_number}`} className="block text-xs text-muted-foreground hover:text-primary">
+                        <a href={`tel:${r.poc_contact_number}`} className="block text-xs text-muted-foreground tabular-nums hover:text-primary">
                           {r.poc_contact_number}
                         </a>
                       ) : null}
-                      {r.poc_email_id ? <span className="block text-xs break-all text-muted-foreground">{r.poc_email_id}</span> : null}
+                      {r.poc_email_id ? (
+                        <a href={`mailto:${r.poc_email_id}`} title={r.poc_email_id} className="block truncate text-xs text-muted-foreground hover:text-primary">
+                          {r.poc_email_id}
+                        </a>
+                      ) : null}
                     </td>
-                    <td className="px-4 py-3">
-                      <StatusBadge status={r.current_status as LeadStatus} />
-                    </td>
-                    <td className="px-4 py-3 whitespace-nowrap">
+                    <td className="px-3 py-3 whitespace-nowrap">
                       {r.has_policy_doc ? (
                         <a
                           href={`/leads/${r.lead_id}/policy?t=${r.transaction_id}`}
