@@ -20,6 +20,7 @@ import {
   Users,
   MessageCircle,
   Inbox,
+  Trophy,
 } from "lucide-react";
 
 import type { Profile } from "@/lib/database.types";
@@ -109,6 +110,12 @@ export const NAV_SECTIONS: NavSection[] = [
         href: "/admin/activity",
         icon: Activity,
         description: "Live leads tracker, every agent action, and the monthly Excel report.",
+      },
+      {
+        title: "Closed Won by month",
+        href: "/admin/closed-won",
+        icon: Trophy,
+        description: "Every policy closed as Closed Won in a month, with its details and the policy copy to download.",
       },
       {
         title: "Audit log",
