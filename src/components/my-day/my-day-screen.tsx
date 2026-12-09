@@ -45,6 +45,7 @@ import { getTeam, withAgentNames, type LeadWithAgent } from "@/lib/leads";
 import { pipelineAnalytics, type AgentPipeline } from "@/server/data/analytics";
 import type { Actor } from "@/server/data/actor";
 import type { DataContext } from "@/server/data/context";
+import { countClosedWonInMonth, currentMonth } from "@/server/data/closed-won-report";
 import { myDay, type TaskWithLead } from "@/server/data/my-day";
 import { myOpenTasks, pinnedTasks } from "@/server/data/work-tasks";
 import { PinnedTasks, type PinnedItem } from "@/components/work-tasks/pinned-tasks";
@@ -388,12 +389,14 @@ export async function MyDayScreen({ ctx, profile, readOnly = false }: { ctx: Dat
   // The right-hand overview uses the same scoping as everything else: an
   // agent's numbers cover their own leads, an admin's the whole team.
   // Pinned tasks are the viewer's own; "view as agent" leaves them out.
-  const [day, team, pipeline, pinned, ownTasks] = await Promise.all([
+  // Admins (and the tech team) also get this month's Closed Won count, which opens the month's list.
+  const [day, team, pipeline, pinned, ownTasks, closedWonThisMonth] = await Promise.all([
     myDay(ctx, profile),
     getTeam(),
     pipelineAnalytics(ctx, profile),
     readOnly ? Promise.resolve([]) : pinnedTasks(ctx, profile),
     myOpenTasks(ctx, profile),
+    admin && !readOnly ? countClosedWonInMonth(ctx, profile, currentMonth(today)) : Promise.resolve(null),
   ]);
   // Admins' renewal lists cover the whole team, so their list is their own tasks and approvals.
   const nextActions = rankNextActions({
@@ -561,7 +564,12 @@ export async function MyDayScreen({ ctx, profile, readOnly = false }: { ctx: Dat
 
       <NextActions items={nextActions} />
 
-      <div className="stagger mb-6 grid grid-cols-2 gap-4 md:grid-cols-4 xl:grid-cols-7">
+      <div
+        className={cn(
+          "stagger mb-6 grid grid-cols-2 gap-4 md:grid-cols-4",
+          closedWonThisMonth === null ? "xl:grid-cols-7" : "xl:grid-cols-8",
+        )}
+      >
         <StatCard
           label="Renewals this week"
           value={renewalsToday.length + renewalsWeek.length}
@@ -590,6 +598,16 @@ export async function MyDayScreen({ ctx, profile, readOnly = false }: { ctx: Dat
           href={leadsHref({ outcome: "won" })}
           tone="success"
         />
+        {closedWonThisMonth !== null ? (
+          <StatCard
+            label="Closed Won this month"
+            value={closedWonThisMonth}
+            hint={new Intl.DateTimeFormat("en-IN", { month: "long", timeZone: "UTC" }).format(new Date(`${today.slice(0, 7)}-01T00:00:00Z`))}
+            href="/admin/closed-won"
+            tone="success"
+            quiet={closedWonThisMonth === 0}
+          />
+        ) : null}
         <StatCard
           label="Stale leads"
           value={day.counts.stale}
