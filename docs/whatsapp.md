@@ -67,6 +67,17 @@ Meta reviews new templates, usually within minutes to a few hours.
 2. Tick **Alerts on** and press **Save**.
 3. Press **Send test** to check that everything works end to end.
 
+## 4b. Closed Won alerts to accounts (Admin > WhatsApp > Closed Won alerts)
+
+When a lead moves into Closed Won (admin status change, edit form, board, or a confirmed policy upload), each
+person ticked under "Closed Won alerts" gets a bell message, and the per-minute cron sends it to their WhatsApp
+on the same `lms_task_alert` template: Update = "Closed Won: <client> (<product>)", Details = client and client
+code, product, agent, POC 1 and 2, premium, sum insured, insurer, policy number and dates, next renewal, source,
+notes (cut to fit) and the lead's link (always kept; WhatsApp caps the details at 600 characters). Done marks it
+read and replies with the link; Snooze 1h sends it again. Edits to an already Closed Won lead send nothing, a
+lead moved in and out of Closed Won alerts once per 24 hours, and nobody is alerted about their own change.
+Migration 0030 starts the list with Satish Rudra (accounts). Code: `src/server/data/closed-won-alerts.ts`.
+
 ## 5. Messages from the team
 
 Team members with **Alerts on** can also write to the number. Each message

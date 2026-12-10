@@ -55,6 +55,7 @@ import {
 } from "../db/schema";
 import { isAdmin, assertAdmin, assertTech, type Actor } from "./actor";
 import { auditInsert, changed } from "./audit";
+import { closedWonAlertStatements } from "./closed-won-alerts";
 import type { DataContext } from "./context";
 import { deleteLeadToBin } from "./data-safety";
 import { duplicateState } from "./duplicates";
@@ -936,6 +937,8 @@ export async function leadChangeStatements(
   }
   statements.push(auditInsert(ctx, actor, "leads", id, "UPDATE", before, after));
   if (cycle) statements.push(cycle(after, stamp));
+  // Moving into Closed Won alerts the accounts team (bell + WhatsApp).
+  statements.push(...(await closedWonAlertStatements(ctx, actor, before, after)));
   if (
     notifyOwner &&
     after.assigned_agent_id &&

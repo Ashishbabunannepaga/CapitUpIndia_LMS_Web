@@ -6,10 +6,11 @@ import { PageHeader } from "@/components/app-shell/page-header";
 import { Button } from "@/components/ui/button";
 import { MobileInput } from "@/components/ui/mobile-input";
 import { requireTech } from "@/lib/auth";
+import { getClosedWonAlertRecipients } from "@/server/data/closed-won-alerts";
 import { CLIENT_REPLY_MAX, getWhatsAppClientReply, listWhatsAppTeam, whatsAppSentToday } from "@/server/data/whatsapp";
 import { whatsAppForwardStatus, whatsAppStatus } from "@/server/whatsapp/client";
 
-import { saveClientReplyAction, saveWhatsAppAction, testWhatsAppAction } from "./actions";
+import { saveClientReplyAction, saveClosedWonAlertsAction, saveWhatsAppAction, testWhatsAppAction } from "./actions";
 
 export const metadata: Metadata = { title: "WhatsApp" };
 
@@ -17,12 +18,14 @@ export const metadata: Metadata = { title: "WhatsApp" };
 export default async function WhatsAppPage({ searchParams }: { searchParams: Promise<{ error?: string; ok?: string }> }) {
   const { ctx, actor } = await requireTech();
   const { env } = await getCloudflareContext({ async: true });
-  const [team, sent, clientReply, { error, ok }] = await Promise.all([
+  const [team, sent, clientReply, closedWonTo, { error, ok }] = await Promise.all([
     listWhatsAppTeam(ctx, actor),
     whatsAppSentToday(ctx, actor),
     getWhatsAppClientReply(ctx),
+    getClosedWonAlertRecipients(ctx),
     searchParams,
   ]);
+  const closedWonSet = new Set(closedWonTo);
   const forward = whatsAppForwardStatus(env);
   const forwarding = forward.WHATSAPP_FORWARD_URL;
   const status = whatsAppStatus(env);
@@ -91,6 +94,33 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
         <p className="text-xs text-muted-foreground">
           Only people with Alerts on get messages. Done and Snooze replies work once the webhook URL above is saved in Meta with the WHATSAPP_VERIFY_TOKEN value.
         </p>
+      </section>
+
+      <section className="surface space-y-3 p-4 sm:p-5">
+        <h2 className="text-sm font-medium">Closed Won alerts</h2>
+        <p className="text-sm text-muted-foreground">
+          When a lead becomes Closed Won, the people ticked here get a WhatsApp message with the lead&apos;s details (client, product, agent, contacts,
+          premium, policy) and its link, plus a bell message. Edits to a lead that is already Closed Won send nothing, and a lead moved in and out of
+          Closed Won alerts once a day at most. Nobody is alerted about their own change.
+        </p>
+        <form action={saveClosedWonAlertsAction} className="space-y-2">
+          <ul className="grid gap-1.5 sm:grid-cols-2">
+            {team
+              .filter((m) => m.is_active)
+              .map((m) => (
+                <li key={m.id}>
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" name="closed_won_to" value={m.id} defaultChecked={closedWonSet.has(m.id)} className="size-4 accent-primary" />
+                    {m.full_name}
+                    {!m.whatsapp_on || !m.whatsapp_phone ? <span className="text-xs text-warning">(WhatsApp off: bell only)</span> : null}
+                  </label>
+                </li>
+              ))}
+          </ul>
+          <Button size="sm" variant="outline" type="submit">
+            Save Closed Won alerts
+          </Button>
+        </form>
       </section>
 
       <section className="surface space-y-3 p-4 sm:p-5">
