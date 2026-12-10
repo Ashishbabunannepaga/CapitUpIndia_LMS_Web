@@ -8,6 +8,7 @@ import { ACTIVITY_KINDS, LEAD_STATUSES, type ActivityKind } from "@/lib/domain";
 import { leads, profiles } from "../db/schema";
 import { assertAdmin, type Actor } from "./actor";
 import type { DataContext } from "./context";
+import { ownedByRaw, ownerNamesSql } from "./owners";
 import { InvalidInputError } from "./errors";
 
 // What the team did, for admins: the activity log, the live leads tracker and
@@ -217,7 +218,7 @@ export async function listLeadTracker(ctx: DataContext, actor: Actor, filter: Tr
   assertAdmin(actor);
   const where = [sql`1 = 1`];
   if (filter.agentId === "unassigned") where.push(sql`l.assigned_agent_id is null`);
-  else if (filter.agentId) where.push(sql`l.assigned_agent_id = ${filter.agentId}`);
+  else if (filter.agentId) where.push(ownedByRaw("l", filter.agentId));
   if (filter.status) {
     if (!(LEAD_STATUSES as readonly string[]).includes(filter.status)) throw new InvalidInputError("Unknown status.");
     where.push(sql`l.pipeline_status = ${filter.status}`);
@@ -230,7 +231,7 @@ export async function listLeadTracker(ctx: DataContext, actor: Actor, filter: Tr
     select t.*, max(t.updated_at, coalesce(t.last_note_at, ''), coalesce(t.last_contact_at, '')) as last_activity_at
     from (
       select l.id, l.client_name, l.lead_type as type, l.product as policy_product, l.pipeline_status as status, l.renewal_date, l.assigned_agent_id,
-        p.full_name as agent_name, l.updated_at,
+        ${ownerNamesSql("l")} as agent_name, l.updated_at,
         (select max(n.created_at) from lead_notes n where n.lead_id = l.id) as last_note_at,
         (select max(c.created_at) from lead_contact_logs c where c.lead_id = l.id) as last_contact_at,
         (select coalesce(ap.full_name, 'System') from audit_logs a left join ${profiles} ap on ap.id = a.actor_id

@@ -5,9 +5,10 @@ import { and, asc, count, eq, gte, isNotNull, lt, ne, sql } from "drizzle-orm";
 import { addDays, startOfBusinessDay, todayInBusinessTz } from "@/lib/dates";
 import { CLOSED_STATUSES, NO_OVERDUE_STATUSES } from "@/lib/domain";
 
-import { appSettings, leads, profiles } from "../db/schema";
+import { appSettings, leadOwners, leads, profiles } from "../db/schema";
 import { assertAdmin, isAdmin, type Actor } from "./actor";
 import type { DataContext } from "./context";
+import { ownedBy, ownedByRaw, ownerNamesSql } from "./owners";
 
 // Pipeline numbers for the analytics screen, over the leads the caller can
 // see (an agent's numbers cover only their own leads), and the bulk-import
@@ -68,7 +69,7 @@ function shiftMonth(month: string, by: number): string {
 export async function pipelineAnalytics(ctx: DataContext, actor: Actor, now: Date = new Date()): Promise<PipelineAnalytics> {
   const today = todayInBusinessTz(now);
   const month = today.slice(0, 7);
-  const scope = isAdmin(actor) ? sql`1 = 1` : sql`${leads.assigned_agent_id} = ${actor.id}`;
+  const scope = isAdmin(actor) ? sql`1 = 1` : ownedBy(actor.id);
   const open = sql`${leads.status} not in (${sql.join(
     CLOSED_STATUSES.map((s) => sql`${s}`),
     sql`, `,
@@ -89,7 +90,7 @@ export async function pipelineAnalytics(ctx: DataContext, actor: Actor, now: Dat
   const renewalMonth = sql<string>`substr(${leads.renewal_date}, 1, 7)`;
   const flag = (condition: ReturnType<typeof sql>) => sql<number>`coalesce(sum(case when ${condition} then 1 else 0 end), 0)`;
 
-  const [byAgentStatus, byProduct, byType, byBusiness, renewalTotals, renewalMonths, createdMonths, team] = await ctx.db.batch([
+  const [byAgentStatus, byProduct, byType, byBusiness, renewalTotals, renewalMonths, createdMonths, team, coOwned] = await ctx.db.batch([
     ctx.db
       .select({
         agent: leads.assigned_agent_id,
@@ -126,6 +127,20 @@ export async function pipelineAnalytics(ctx: DataContext, actor: Actor, now: Dat
       .where(and(scope, gte(leads.created_at, createdFrom)))
       .groupBy(createdMonth),
     ctx.db.select({ id: profiles.id, full_name: profiles.full_name }).from(profiles),
+    // Co-owned leads count in each co-owner's row too (equal owners), never twice in the totals.
+    ctx.db
+      .select({
+        agent: leadOwners.user_id,
+        status: leads.status,
+        n: count(),
+        duplicates: flag(sql`${leads.is_duplicate} = 1`).as("duplicates"),
+        overdue: flag(sql`${overdueable} and ${leads.renewal_date} < ${today}`).as("overdue"),
+        due30: flag(sql`${open} and ${leads.renewal_date} >= ${today} and ${leads.renewal_date} <= ${in30}`).as("due30"),
+      })
+      .from(leadOwners)
+      .innerJoin(leads, eq(leads.id, leadOwners.lead_id))
+      .where(isAdmin(actor) ? undefined : eq(leadOwners.user_id, actor.id))
+      .groupBy(leadOwners.user_id, leads.status),
   ]);
 
   const names = new Map(team.map((p) => [p.id, p.full_name]));
@@ -140,6 +155,10 @@ export async function pipelineAnalytics(ctx: DataContext, actor: Actor, now: Dat
     duplicates += r.duplicates;
     if (r.agent === null) unassigned += r.n;
     byStatus[r.status] = (byStatus[r.status] ?? 0) + r.n;
+  }
+  for (const r of [...byAgentStatus, ...coOwned]) {
+    // An agent's own view lists only their row.
+    if (!isAdmin(actor) && r.agent !== actor.id) continue;
     const key = r.agent ?? "";
     const agent =
       agents.get(key) ??
@@ -245,10 +264,10 @@ export async function agentWorkload(ctx: DataContext, actor: Actor, now: Date = 
   const in7 = addDays(today, 7);
   const rows = await ctx.db.all<AgentWorkload & { role: string }>(sql`
     select p.id as agent_id, p.full_name as agent_name, p.role,
-      (select count(*) from ${leads} l where l.assigned_agent_id = p.id and l.pipeline_status not in ('Closed Awaiting Policy', 'Closed Won', 'Auto Renewed', 'Closed Lost')) as open_leads,
+      (select count(*) from ${leads} l where ${ownedByRaw("l", sql`p.id`)} and l.pipeline_status not in ('Closed Awaiting Policy', 'Closed Won', 'Auto Renewed', 'Closed Lost')) as open_leads,
       (select count(*) from events e where e.assigned_agent_id = p.id and e.is_completed = 0
         and e.is_background_reminder = 0 and e.event_timestamp < ${todayStart}) as overdue_followups,
-      (select count(*) from ${leads} l where l.assigned_agent_id = p.id and l.pipeline_status != 'Closed Lost'
+      (select count(*) from ${leads} l where ${ownedByRaw("l", sql`p.id`)} and l.pipeline_status != 'Closed Lost'
         and l.renewal_date >= ${today} and l.renewal_date <= ${in7}) as renewals_week
     from ${profiles} p
     where p.is_active = 1
@@ -294,7 +313,7 @@ export async function renewalPipeline(ctx: DataContext, actor: Actor, now: Date 
     .select({
       id: leads.id,
       client_name: leads.client_name,
-      agent_name: sql<string>`coalesce(${profiles.full_name}, 'Unassigned')`,
+      agent_name: sql<string>`coalesce(${ownerNamesSql()}, 'Unassigned')`,
       policy_product: leads.policy_product,
       sub_product_name: leads.sub_product_name,
       type: leads.type,

@@ -180,7 +180,7 @@ export function LeadsTable({
                 </td>
                 {showAgent ? (
                   <td className="px-4 py-3">
-                    {agents ? (
+                    {agents && (lead.owner_ids?.length ?? 0) <= 1 ? (
                       <div className="w-40">
                         <AssignAgentSelect
                           key={lead.assigned_agent_id ?? ""}

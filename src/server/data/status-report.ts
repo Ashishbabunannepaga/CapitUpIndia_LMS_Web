@@ -8,6 +8,7 @@ import { STATUS_GROUP, windowRange, type StatusReportFilters } from "@/lib/repor
 import { companyGroups, events, leads, profiles } from "../db/schema";
 import { isAdmin, type Actor } from "./actor";
 import type { DataContext } from "./context";
+import { leadScope, ownedBy, ownerNamesSql } from "./owners";
 import { DONE_MILESTONE_PREFIX } from "./milestones";
 
 // The "renewals by status" download on Calendar and Leads: every renewal due
@@ -62,10 +63,10 @@ export async function statusReport(
 ): Promise<{ rows: StatusReportRow[]; truncated: boolean }> {
   const dueDate = sql<string>`case when ${events.milestone} = 'DUE' then ${leads.renewal_date} else substr(${events.milestone}, ${DONE_MILESTONE_PREFIX.length + 1}, 10) end`;
   const leadWhere: (SQL | undefined)[] = [
-    isAdmin(actor) ? undefined : eq(leads.assigned_agent_id, actor.id),
+    leadScope(actor),
     filters.status ? inArray(leads.status, STATUSES_OF[filters.status] as never[]) : undefined,
     filters.business ? eq(leads.business_type, filters.business) : undefined,
-    isAdmin(actor) && filters.agent ? (filters.agent === "unassigned" ? isNull(leads.assigned_agent_id) : eq(leads.assigned_agent_id, filters.agent)) : undefined,
+    isAdmin(actor) && filters.agent ? (filters.agent === "unassigned" ? isNull(leads.assigned_agent_id) : ownedBy(filters.agent)) : undefined,
   ];
   const range = windowRange(filters.window, today, addDays);
   const columns = {
@@ -82,7 +83,7 @@ export async function statusReport(
     insurer_name: leads.insurer_name,
     policy_number: leads.policy_number,
     client_code: leads.client_code,
-    agent_name: profiles.full_name,
+    agent_name: ownerNamesSql(),
     lead_source: leads.lead_source,
     poc_name: leads.poc_name,
     poc_designation: leads.poc_designation,

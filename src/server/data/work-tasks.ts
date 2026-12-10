@@ -23,6 +23,7 @@ import {
 
 import { leads, notifications, profiles, workTaskMessages, workTaskReads, workTasks, workTaskTags, workTaskTemplates } from "../db/schema";
 import { isAdmin, type Actor } from "./actor";
+import { leadScope } from "./owners";
 import { auditInsert } from "./audit";
 import type { DataContext } from "./context";
 import { AccessDeniedError, InvalidInputError } from "./errors";
@@ -274,7 +275,7 @@ export const REMIND_MESSAGE_MAX = 500;
 async function checkLead(ctx: DataContext, actor: Actor, leadId: number | null | undefined) {
   if (!leadId) return null;
   const lead = await ctx.db.query.leads.findFirst({
-    where: and(eq(leads.id, leadId), isAdmin(actor) ? undefined : eq(leads.assigned_agent_id, actor.id)),
+    where: and(eq(leads.id, leadId), leadScope(actor)),
   });
   if (!lead) throw new InvalidInputError("That lead no longer exists or isn't yours.");
   return lead;

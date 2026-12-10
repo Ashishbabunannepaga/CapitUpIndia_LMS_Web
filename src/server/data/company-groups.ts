@@ -9,6 +9,7 @@ import { COMPANY_GROUP_KINDS, companyGroups, leads, profiles } from "../db/schem
 import { isAdmin, type Actor } from "./actor";
 import { auditInsert } from "./audit";
 import type { DataContext } from "./context";
+import { coOwnerListSql, isOwner, leadScope, ownerIdsOf, ownerNamesSql } from "./owners";
 import { AccessDeniedError, InvalidInputError } from "./errors";
 import { leadChangeStatements, runLeadBatch } from "./leads";
 
@@ -119,7 +120,7 @@ export async function setLeadCompanyGroup(
   groupId: number | null,
   opts: { main?: boolean } = {},
 ): Promise<void> {
-  const scope = isAdmin(actor) ? undefined : eq(leads.assigned_agent_id, actor.id);
+  const scope = leadScope(actor);
   const lead = await ctx.db.query.leads.findFirst({ where: and(eq(leads.id, leadId), scope) });
   if (!lead) throw new InvalidInputError("That lead no longer exists or isn't yours.");
   const group = groupId === null ? null : await findGroup(ctx, groupId);
@@ -163,7 +164,8 @@ export async function getCompanyGroup(ctx: DataContext, actor: Actor, groupId: n
       status: leads.status,
       renewal_date: leads.renewal_date,
       assigned_agent_id: leads.assigned_agent_id,
-      agent_name: profiles.full_name,
+      agent_name: ownerNamesSql(),
+      co_owner_list: coOwnerListSql(),
     })
     .from(leads)
     .leftJoin(profiles, eq(profiles.id, leads.assigned_agent_id))
@@ -177,7 +179,7 @@ export async function getCompanyGroup(ctx: DataContext, actor: Actor, groupId: n
     main_lead_id: group.main_lead_id,
     can_manage: admin || group.created_by === actor.id,
     members: rows.map((r) => {
-      const visible = admin || r.assigned_agent_id === actor.id;
+      const visible = admin || ownerIdsOf(r).includes(actor.id);
       return {
         lead_id: r.id,
         company_key: r.account_id ?? r.id,
@@ -245,7 +247,7 @@ export async function setCompanyGroupMain(ctx: DataContext, actor: Actor, groupI
   }
   const lead = await ctx.db.query.leads.findFirst({ where: and(eq(leads.id, leadId), eq(leads.company_group_id, group.id)) });
   if (!lead) throw new InvalidInputError("That lead is not in this group.");
-  if (!isAdmin(actor) && group.created_by !== actor.id && lead.assigned_agent_id !== actor.id) {
+  if (!isAdmin(actor) && group.created_by !== actor.id && !(await isOwner(ctx, lead.id, actor.id))) {
     throw new AccessDeniedError("Only an admin, the person who made this group or the lead's owner can make it the main one.");
   }
   if (group.main_lead_id === lead.id) return;

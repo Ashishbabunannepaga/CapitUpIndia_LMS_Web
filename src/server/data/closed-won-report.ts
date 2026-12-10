@@ -7,6 +7,7 @@ import { todayInBusinessTz } from "@/lib/dates";
 import { leadTransactions, leads, profiles } from "../db/schema";
 import { assertAdmin, type Actor } from "./actor";
 import type { DataContext } from "./context";
+import { ownerNamesSql } from "./owners";
 import { InvalidInputError } from "./errors";
 
 // Closed Won by month (Ash, 2026-12-09, for Satish): how many policies were
@@ -153,7 +154,7 @@ export async function closedWonInMonth(ctx: DataContext, actor: Actor, month: st
       tx_product: leadTransactions.product,
       lead_product: leads.policy_product,
       sub_product: leads.sub_product_name,
-      agent_name: profiles.full_name,
+      agent_name: ownerNamesSql(),
       insurer: leadTransactions.insurer,
       policy_number: leadTransactions.policy_number,
       policy_start_date: leadTransactions.policy_start_date,

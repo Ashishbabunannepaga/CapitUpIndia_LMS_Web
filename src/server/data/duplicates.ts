@@ -8,6 +8,7 @@ import { normalizeCompanyName } from "@/lib/company-name";
 import { leads, profiles } from "../db/schema";
 import type { Actor } from "./actor";
 import type { DataContext } from "./context";
+import { ownerNamesSql } from "./owners";
 
 // Duplicate companies. Three rules:
 //   * exact: same normalized name as another lead. The new or renamed lead is
@@ -137,7 +138,7 @@ export async function findContactMatches(
       lead_id: leads.id,
       client_name: leads.client_name,
       assigned_agent_id: leads.assigned_agent_id,
-      assigned_agent_name: profiles.full_name,
+      assigned_agent_name: ownerNamesSql(),
       policy_product: leads.policy_product,
       phone1: leads.poc_contact_number,
       phone2: leads.poc2_contact_number,
@@ -241,7 +242,7 @@ async function findSimilarNames(
             client_name: leads.client_name,
             normalized: leads.client_name_normalized,
             assigned_agent_id: leads.assigned_agent_id,
-            assigned_agent_name: profiles.full_name,
+            assigned_agent_name: ownerNamesSql(),
             policy_product: leads.policy_product,
           })
           .from(leads)

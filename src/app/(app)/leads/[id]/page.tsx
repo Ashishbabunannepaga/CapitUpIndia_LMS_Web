@@ -9,8 +9,8 @@ import { DuplicateBadge, RenewalDate } from "@/components/leads/lead-badges";
 import {
   AddContactForm,
   AddNoteForm,
-  AssignAgentSelect,
   DeleteLeadButton,
+  LeadOwnersEditor,
   MarkNotesReadOnView,
   ResolveDuplicateButton,
 } from "@/components/leads/lead-detail-actions";
@@ -600,13 +600,9 @@ export default async function LeadPage({ params, searchParams }: PageProps<"/lea
                       ) : null}
                     </Fact>
                   ) : null}
-                  <Fact label="Assigned agent">
+                  <Fact label={(lead.owner_ids?.length ?? 0) > 1 ? "Owners" : "Assigned agent"}>
                     {admin ? (
-                      <AssignAgentSelect
-                        leadId={lead.id}
-                        agentId={lead.assigned_agent_id}
-                        agents={team.filter((m) => m.is_active || m.id === lead.assigned_agent_id)}
-                      />
+                      <LeadOwnersEditor key={(lead.owner_ids ?? []).join(",")} leadId={lead.id} ownerIds={lead.owner_ids ?? []} team={team} />
                     ) : (
                       <AgentName name={lead.agent_name} />
                     )}

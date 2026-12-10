@@ -117,10 +117,13 @@ test("Split evenly shares the selected leads across the picked agents", async ({
   await page.getByLabel(USERS.neha.name, { exact: true }).check();
   await shot(page, "3-split-evenly");
   await page.getByRole("button", { name: "Share across 2 agents" }).click();
-  await expect(page.getByRole("status")).toContainText("Shared 3 leads");
   const amit = (await actor(db, "amit")).id;
   const neha = (await actor(db, "neha")).id;
-  expect([await ownerOf("Pool Beta Steels"), await ownerOf("Pool Gamma Pharma"), await ownerOf("Pool Delta Logistics")]).toEqual([amit, neha, amit]);
+  // The shared leads leave the Unassigned list (and the bar with them) once the page refreshes.
+  await expect
+    .poll(async () => [await ownerOf("Pool Beta Steels"), await ownerOf("Pool Gamma Pharma"), await ownerOf("Pool Delta Logistics")])
+    .toEqual([amit, neha, amit]);
+  await expect(page.getByText("No leads match these filters.")).toBeVisible();
 });
 
 test("signing out forgets the remembered filters", async ({ page }) => {

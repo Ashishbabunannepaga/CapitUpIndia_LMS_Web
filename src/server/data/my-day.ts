@@ -8,6 +8,7 @@ import { ACTIVE_CLIENT_STATUSES, AWAITING_POLICY_STATUS, CLOSED_STATUSES, NO_OVE
 import { events, leads, profiles } from "../db/schema";
 import { assertAdmin, isAdmin, type Actor } from "./actor";
 import type { DataContext } from "./context";
+import { leadScope, ownEvents } from "./owners";
 import { InvalidInputError } from "./errors";
 import { isStale } from "./stale";
 import { countUnreadLeadNotesQuery, unreadLeadNotesQuery, type Lead, type LeadEvent, type UnreadNote } from "./leads";
@@ -38,7 +39,7 @@ export type MyDay = {
 
 export async function myDay(ctx: DataContext, actor: Actor, now: Date = new Date()): Promise<MyDay> {
   const admin = isAdmin(actor);
-  const scope = admin ? undefined : eq(leads.assigned_agent_id, actor.id);
+  const scope = leadScope(actor);
   const open = notInArray(leads.status, [...CLOSED_STATUSES]);
   // Leads awaiting their policy, auto-renewing or lost are never overdue.
   const canBeOverdue = notInArray(leads.status, [...NO_OVERDUE_STATUSES]);
@@ -50,7 +51,8 @@ export async function myDay(ctx: DataContext, actor: Actor, now: Date = new Date
   const countLeads = (...conditions: (SQL | undefined)[]) =>
     ctx.db.select({ n: count().as("n") }).from(leads).where(and(scope, ...conditions));
   const withLeadName = { ...getTableColumns(events), lead_name: leads.client_name };
-  const myEvents = and(eq(events.assigned_agent_id, actor.id), eq(events.is_background_reminder, false));
+  // Their own tasks and meetings, and the renewal entries of every lead they own or co-own.
+  const myEvents = and(ownEvents(actor.id), eq(events.is_background_reminder, false));
   // The unassigned queue is for admins; for an agent the query matches nothing.
   const unassignedWhere = and(isNull(leads.assigned_agent_id), admin ? undefined : sql`0`);
 

@@ -1,9 +1,9 @@
 "use client";
 
 import { createContext, useContext, useMemo, useState, useTransition } from "react";
-import { Download, Loader2, Split, UserCog, X } from "lucide-react";
+import { Download, Loader2, Split, UserCog, UserPlus, X } from "lucide-react";
 
-import { distributeLeads, reassignLeads } from "@/app/(app)/leads/actions";
+import { addLeadOwner, distributeLeads, reassignLeads } from "@/app/(app)/leads/actions";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/native-select";
 import { safeAction } from "@/lib/safe-action";
@@ -95,6 +95,7 @@ export function RowCheckbox({ id, label }: { id: number; label: string }) {
 function BulkActionBar({ agents, onDone }: { agents: { id: string; full_name: string }[]; onDone: () => void }) {
   const { selected } = useSelection();
   const [agent, setAgent] = useState("");
+  const [coOwner, setCoOwner] = useState("");
   // "Split evenly": the agents the selected leads are shared across, in turn.
   const [splitting, setSplitting] = useState(false);
   const [splitAgents, setSplitAgents] = useState<Set<string>>(new Set());
@@ -147,6 +148,40 @@ function BulkActionBar({ agents, onDone }: { agents: { id: string; full_name: st
             >
               {pending ? <Loader2 className="animate-spin" /> : <UserCog />}
               Reassign
+            </Button>
+            <NativeSelect
+              size="sm"
+              aria-label="Add co-owner"
+              value={coOwner}
+              onChange={(event) => setCoOwner(event.target.value)}
+              className="w-40"
+            >
+              <option value="">Add co-owner…</option>
+              {agents.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.full_name}
+                </option>
+              ))}
+            </NativeSelect>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={!coOwner || pending}
+              onClick={() => {
+                setMessage(null);
+                startTransition(async () => {
+                  const result = await safeAction(() => addLeadOwner(ids, coOwner));
+                  if (result.ok) {
+                    setMessage({ ok: true, text: result.message ?? "Added." });
+                    setCoOwner("");
+                    onDone();
+                  } else setMessage({ ok: false, text: result.error });
+                });
+              }}
+            >
+              <UserPlus />
+              Add
             </Button>
             {ids.length > 1 && agents.length > 1 ? (
               <Button

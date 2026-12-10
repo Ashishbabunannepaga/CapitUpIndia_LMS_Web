@@ -470,6 +470,23 @@ export async function reassignLeads(leadIds: number[], agentId: string | null): 
   return { ok: true, message: moved === 0 ? "Those leads already belong there." : `Reassigned ${moved} lead${moved === 1 ? "" : "s"}.` };
 }
 
+/** Sets every owner of a lead (equal co-owners; admins). */
+export async function setLeadOwners(leadId: number, ownerIds: string[]): Promise<ActionResult> {
+  return run(({ ctx, actor }) =>
+    leadData.setLeadOwners(ctx, actor, Number(leadId), Array.isArray(ownerIds) ? ownerIds.map(String) : []),
+  );
+}
+
+/** Adds one person as an owner of the selected leads (admins). */
+export async function addLeadOwner(leadIds: number[], userId: string): Promise<ActionResult> {
+  let added = 0;
+  const result = await run(async ({ ctx, actor }) => {
+    added = await leadData.addLeadOwner(ctx, actor, Array.isArray(leadIds) ? leadIds.map(Number) : [], String(userId ?? ""));
+  });
+  if (!result.ok) return result;
+  return { ok: true, message: added === 0 ? "They already own those leads." : `Added them to ${added} lead${added === 1 ? "" : "s"}.` };
+}
+
 /** Shares the selected leads evenly across the picked agents (admins). */
 export async function distributeLeads(leadIds: number[], agentIds: string[]): Promise<ActionResult> {
   let given: Record<string, number> = {};
