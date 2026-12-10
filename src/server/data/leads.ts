@@ -63,7 +63,7 @@ import { duplicateState } from "./duplicates";
 import { AccessDeniedError, ConflictError, InvalidInputError, isTriggerError } from "./errors";
 import { DONE_MILESTONE_PREFIX, clientWithProduct, milestoneEvents, renewalEventTitle, renewalMode } from "./milestones";
 import { isStale, lastActivityAt } from "./stale";
-import { coOwnerListSql, eventScope, leadScope, ownedBy, ownerIdsOf, ownersOf, ownersOfLead } from "./owners";
+import { coOwnerListSql, eventScope, leadScope, OWNER_ALERT_PREFIX, ownedBy, ownerIdsOf, ownersOf, ownersOfLead } from "./owners";
 
 // Leads, their notes and contacts. These carry the rules the Supabase RLS
 // policies and triggers enforced:
@@ -1009,6 +1009,22 @@ function assignmentNotice(
   };
 }
 
+/** The bell (and WhatsApp) message telling someone they are now an owner of a lead. */
+function ownerNotice(
+  actor: Actor,
+  userId: string,
+  lead: Pick<Lead, "client_name" | "policy_product" | "renewal_date">,
+  leadId: number,
+): typeof notifications.$inferInsert {
+  return {
+    user_id: userId,
+    kind: "other",
+    title: `${OWNER_ALERT_PREFIX} ${clientWithProduct(lead.client_name, lead.policy_product)}`.slice(0, 300),
+    body: `${actor.full_name} made you an owner of this lead${lead.renewal_date ? `. Renews ${formatDate(lead.renewal_date)}` : ""}.`.slice(0, 2000),
+    lead_id: leadId,
+  };
+}
+
 /** Edits a lead's details. Only admins can change the owner. */
 export async function updateLead(
   ctx: DataContext,
@@ -1337,7 +1353,7 @@ export async function setLeadOwners(ctx: DataContext, actor: Actor, id: number, 
   ];
   for (const userId of next) {
     if (current.includes(userId) || userId === actor.id) continue;
-    statements.push(ctx.db.insert(notifications).values(assignmentNotice(actor, userId, before, id)));
+    statements.push(ctx.db.insert(notifications).values(ownerNotice(actor, userId, before, id)));
   }
   await runLeadBatch(ctx, statements);
   return next;
@@ -1359,6 +1375,7 @@ export async function addLeadOwner(ctx: DataContext, actor: Actor, ids: number[]
   const owners = await ownersOf(ctx, unique);
   const statements: BatchItem<"sqlite">[] = [];
   let added = 0;
+  let lastAdded = 0;
   for (const before of befores) {
     const current = owners.get(before.id) ?? [];
     if (current.includes(userId)) continue;
@@ -1372,6 +1389,7 @@ export async function addLeadOwner(ctx: DataContext, actor: Actor, ids: number[]
       );
     }
     added++;
+    lastAdded = before.id;
   }
   if (added === 0) return 0;
   if (userId !== actor.id) {
@@ -1379,8 +1397,10 @@ export async function addLeadOwner(ctx: DataContext, actor: Actor, ids: number[]
       ctx.db.insert(notifications).values({
         user_id: userId,
         kind: "other",
-        title: added === 1 ? "You now own 1 more lead" : `You now own ${added} more leads`,
+        title: `${OWNER_ALERT_PREFIX} ${added === 1 ? "you now own 1 more lead" : `you now own ${added} more leads`}`,
         body: `${actor.full_name} added you as an owner. Open Leads to see them.`.slice(0, 2000),
+        // One lead: link it, so WhatsApp can carry the lead's link.
+        ...(added === 1 ? { lead_id: lastAdded } : {}),
       }),
     );
   }

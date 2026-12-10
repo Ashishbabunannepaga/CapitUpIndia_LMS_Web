@@ -115,3 +115,6 @@ export function ownerIdsOf(row: { assigned_agent_id: string | null; co_owner_lis
   const co = row.co_owner_list ? row.co_owner_list.split("|").filter((id) => id && id !== row.assigned_agent_id) : [];
   return [row.assigned_agent_id, ...co];
 }
+
+/** Title start of the bell message a new lead owner gets; these also go to WhatsApp. */
+export const OWNER_ALERT_PREFIX = "Lead owner:";

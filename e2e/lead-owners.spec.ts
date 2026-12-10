@@ -34,7 +34,7 @@ test.beforeAll(async () => {
   const amit = await actor(db, "amit");
   leadId = await retrying(() =>
     createLead(db.ctx, admin, {
-      client_name: "Co-owned Polymers Pvt Ltd",
+      client_name: "Sai Ram Polymers Pvt Ltd",
       renewal_date: addDays(todayInBusinessTz(), 12),
       policy_product: "Health",
       poc_name: "Rajesh",
@@ -64,8 +64,8 @@ test("an admin adds a co-owner on the lead page, and the co-owner works the lead
   const agentPage = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await signIn(agentPage, "neha");
   await agentPage.goto("/leads");
-  await expect(agentPage.getByRole("link", { name: "Co-owned Polymers Pvt Ltd" })).toBeVisible();
-  await agentPage.getByRole("link", { name: "Co-owned Polymers Pvt Ltd" }).click();
+  await expect(agentPage.getByRole("link", { name: "Sai Ram Polymers Pvt Ltd" })).toBeVisible();
+  await agentPage.getByRole("link", { name: "Sai Ram Polymers Pvt Ltd" }).click();
   await expect(agentPage.getByText(`${USERS.amit.name}, ${USERS.neha.name}`).first()).toBeVisible();
   await shot(agentPage, "2-co-owner-view");
   await agentPage.close();

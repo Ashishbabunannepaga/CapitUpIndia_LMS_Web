@@ -24,6 +24,8 @@ import { myDay } from "../my-day";
 import { deliverDueReminders } from "../notifications";
 import { ownersOfLead } from "../owners";
 import { createUser, deactivateUser } from "../users";
+import { sendWhatsAppAlerts, setWhatsApp } from "../whatsapp";
+import type { WhatsAppAlert } from "../../whatsapp/client";
 import { testWorld } from "./helpers";
 
 // Equal co-owners of a lead (Ash, 2026-12-10): every owner sees and works the
@@ -120,6 +122,31 @@ describe("equal co-owners", () => {
     expect(await ownersOfLead(w.ctx, free)).toEqual([w.neha.id]);
     expect(await ownersOfLead(w.ctx, owned)).toEqual([w.amit.id, w.neha.id]);
     expect(await addLeadOwner(w.ctx, w.admin, [free, owned], w.neha.id)).toBe(0);
+  });
+
+  it("tells each new owner on WhatsApp too, with the lead's link", async () => {
+    await setWhatsApp(w.ctx, w.admin, w.neha.id, "98765 11111", true);
+    const sent: WhatsAppAlert[] = [];
+    const send = async (a: WhatsAppAlert) => {
+      sent.push(a);
+      return { ok: true as const, id: `wamid.${sent.length}` };
+    };
+    await sendWhatsAppAlerts(w.ctx, send); // clear anything older
+    sent.length = 0;
+
+    const id = await createLead(w.ctx, w.admin, { client_name: "WhatsApp Owner Mills", assigned_agent_id: w.amit.id });
+    await setLeadOwners(w.ctx, w.admin, id, [w.amit.id, w.neha.id]);
+    const bulk = await createLead(w.ctx, w.admin, { client_name: "WhatsApp Bulk Owner A" });
+    const bulk2 = await createLead(w.ctx, w.admin, { client_name: "WhatsApp Bulk Owner B" });
+    await addLeadOwner(w.ctx, w.admin, [bulk, bulk2], w.neha.id);
+
+    expect(await sendWhatsAppAlerts(w.ctx, send, new Date(), "https://lms.example")).toBe(2);
+    const one = sent.find((a) => a.title.includes("WhatsApp Owner Mills"))!;
+    expect(one.to).toBe("919876511111");
+    expect(one.title).toMatch(/^Lead owner:/);
+    expect(one.body).toContain(`https://lms.example/leads/${id}`);
+    expect(sent.some((a) => a.title === "Lead owner: you now own 2 more leads")).toBe(true);
+    await setWhatsApp(w.ctx, w.admin, w.neha.id, "", false);
   });
 
   it("is admin-only, active people only, and capped", async () => {
