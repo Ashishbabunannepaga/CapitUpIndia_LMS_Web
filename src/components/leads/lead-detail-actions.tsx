@@ -2,12 +2,13 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, Loader2, Send, Trash2, UserPlus } from "lucide-react";
+import { CheckCircle2, Loader2, Send, Trash2, UserPlus, X } from "lucide-react";
 
 import {
   addLeadContact,
   addLeadNote,
   assignLead,
+  setLeadOwners,
   deleteLead,
   markNotesRead,
   resolveDuplicate,
@@ -34,10 +35,12 @@ export function AssignAgentSelect({
   leadId,
   agentId,
   agents,
+  label = "Assigned agent",
 }: {
   leadId: number;
   agentId: string | null;
   agents: { id: string; full_name: string }[];
+  label?: string;
 }) {
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -45,7 +48,7 @@ export function AssignAgentSelect({
     <div className="space-y-1">
       <NativeSelect
         size="sm"
-        aria-label="Assigned agent"
+        aria-label={label}
         defaultValue={agentId ?? ""}
         disabled={pending}
         onChange={(event) => {
@@ -64,6 +67,78 @@ export function AssignAgentSelect({
           </option>
         ))}
       </NativeSelect>
+      {error ? <p className="text-xs text-destructive">{error}</p> : null}
+    </div>
+  );
+}
+
+/**
+ * Every owner of a lead (equal co-owners), each removable, plus a picker to
+ * add one. Admins only. Removing everyone leaves the lead unassigned.
+ */
+export function LeadOwnersEditor({
+  leadId,
+  ownerIds,
+  team,
+}: {
+  leadId: number;
+  ownerIds: string[];
+  team: { id: string; full_name: string; is_active: boolean }[];
+}) {
+  const [pending, startTransition] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  const names = new Map(team.map((m) => [m.id, m.full_name]));
+  const addable = team.filter((m) => m.is_active && !ownerIds.includes(m.id));
+
+  const save = (next: string[]) => {
+    setError(null);
+    startTransition(async () => {
+      const result = await safeAction(() => setLeadOwners(leadId, next));
+      if (!result.ok) setError(result.error);
+    });
+  };
+
+  return (
+    <div className="space-y-1.5">
+      {ownerIds.length === 0 ? (
+        <p className="text-sm text-warning">Unassigned</p>
+      ) : (
+        <ul className="flex flex-wrap gap-1.5" aria-label="Owners">
+          {ownerIds.map((id) => (
+            <li key={id} className="inline-flex items-center gap-1 rounded-full border bg-muted/50 py-0.5 pr-1 pl-2.5 text-sm">
+              {names.get(id) ?? "A former user"}
+              <button
+                type="button"
+                disabled={pending}
+                onClick={() => save(ownerIds.filter((o) => o !== id))}
+                aria-label={`Remove ${names.get(id) ?? "this owner"}`}
+                className="rounded-full p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <X className="size-3.5" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {addable.length > 0 ? (
+        <NativeSelect
+          size="sm"
+          aria-label="Add an owner"
+          value=""
+          disabled={pending}
+          onChange={(event) => {
+            if (event.target.value) save([...ownerIds, event.target.value]);
+          }}
+        >
+          <option value="">{ownerIds.length ? "Add a co-owner…" : "Assign to…"}</option>
+          {addable.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.full_name}
+            </option>
+          ))}
+        </NativeSelect>
+      ) : null}
+      {pending ? <Loader2 className="size-4 animate-spin text-muted-foreground" /> : null}
       {error ? <p className="text-xs text-destructive">{error}</p> : null}
     </div>
   );

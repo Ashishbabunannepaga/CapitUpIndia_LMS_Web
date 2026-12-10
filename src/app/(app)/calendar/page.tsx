@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
 
 import { PageHeader } from "@/components/app-shell/page-header";
+import { RememberFilters } from "@/components/app-shell/remember-filters";
 import { MonthCalendar, type CalendarEntry } from "@/components/calendar/month-calendar";
 import { QuickTaskForm } from "@/components/my-day/my-day-widgets";
 import { StatusReportForm } from "@/components/reports/status-report-form";
 import { isAdmin, requireSession } from "@/lib/auth";
+import { gridDays, parseCalendarView } from "@/lib/calendar-view";
 import { addDays, businessDateOf, startOfBusinessDay, todayInBusinessTz } from "@/lib/dates";
 import { getTeam } from "@/lib/leads";
 import { listCalendarEvents } from "@/server/data/events";
@@ -12,15 +14,17 @@ import { calendarWorkTasks } from "@/server/data/work-tasks";
 
 export const metadata: Metadata = { title: "Calendar" };
 
-export default async function CalendarPage() {
+export default async function CalendarPage({ searchParams }: PageProps<"/calendar">) {
   const { ctx, actor: profile } = await requireSession();
   const admin = isAdmin(profile);
   const today = todayInBusinessTz();
+  const view = parseCalendarView(await searchParams, today, { admin });
 
-  // Three months around today: enough to page a month back and forward.
-  const range = { from: startOfBusinessDay(addDays(today, -45)), to: startOfBusinessDay(addDays(today, 75)) };
+  // Just the shown month's 6-week grid, so every month can be opened.
+  const grid = gridDays(view.month);
+  const range = { from: startOfBusinessDay(grid[0]), to: startOfBusinessDay(addDays(grid[grid.length - 1], 1)) };
   const [events, gridTasks, team] = await Promise.all([
-    listCalendarEvents(ctx, profile, { ...range, limit: 1000 }),
+    listCalendarEvents(ctx, profile, { ...range, limit: 2000 }),
     calendarWorkTasks(ctx, profile, range),
     admin ? getTeam() : Promise.resolve([]),
   ]);
@@ -87,11 +91,15 @@ export default async function CalendarPage() {
         </p>
         <QuickTaskForm today={today} currentUserId={profile.id} assignees={admin ? agents : undefined} compact={false} />
       </div>
+      <RememberFilters screen="calendar" />
       <MonthCalendar
+        key={view.month}
         entries={entries}
         today={today}
-        initialMonth={today.slice(0, 7)}
+        month={view.month}
+        initialFilter={view.show}
         showAgent={admin}
+        assignAgents={admin ? agents : undefined}
         editing={{ today, currentUserId: profile.id, assignees: admin ? agents : undefined }}
       />
     </>

@@ -8,6 +8,7 @@ import { calendarCategories, calendarProductLabel, isEventKind, SNOOZE_DAYS, typ
 
 import { events, leads, profiles } from "../db/schema";
 import { isAdmin, type Actor } from "./actor";
+import { eventScope, leadScope } from "./owners";
 import { auditInsert } from "./audit";
 import type { DataContext } from "./context";
 import { AccessDeniedError, InvalidInputError } from "./errors";
@@ -19,7 +20,7 @@ import { AccessDeniedError, InvalidInputError } from "./errors";
 export type CalendarEvent = typeof events.$inferSelect;
 
 function scope(actor: Actor) {
-  return isAdmin(actor) ? undefined : eq(events.assigned_agent_id, actor.id);
+  return eventScope(actor);
 }
 
 async function findVisible(ctx: DataContext, actor: Actor, id: number): Promise<CalendarEvent> {
@@ -127,7 +128,7 @@ async function checkedTask(ctx: DataContext, actor: Actor, input: NewTask) {
   }
   if (input.lead_id) {
     const lead = await ctx.db.query.leads.findFirst({
-      where: and(eq(leads.id, input.lead_id), isAdmin(actor) ? undefined : eq(leads.assigned_agent_id, actor.id)),
+      where: and(eq(leads.id, input.lead_id), leadScope(actor)),
     });
     if (!lead) throw new InvalidInputError("That lead no longer exists or isn't yours.");
   }

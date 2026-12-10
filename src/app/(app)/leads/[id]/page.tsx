@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { LeadLink } from "@/components/leads/lead-link";
+import { RememberedLink } from "@/components/app-shell/remember-filters";
 import { notFound } from "next/navigation";
 import { AlertTriangle, ArrowLeft, CalendarClock, CheckCircle2, Mail, MessageCircle, Pencil, Phone, Plus } from "lucide-react";
 
@@ -8,8 +9,8 @@ import { DuplicateBadge, RenewalDate } from "@/components/leads/lead-badges";
 import {
   AddContactForm,
   AddNoteForm,
-  AssignAgentSelect,
   DeleteLeadButton,
+  LeadOwnersEditor,
   MarkNotesReadOnView,
   ResolveDuplicateButton,
 } from "@/components/leads/lead-detail-actions";
@@ -265,10 +266,11 @@ export default async function LeadPage({ params, searchParams }: PageProps<"/lea
     <>
       <MarkNotesReadOnView leadId={id} unread={unreadIds.size} />
       <div className="mb-4">
-        <Link href="/leads" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+        {/* Back to the list as the person left it: same filters, view and page. */}
+        <RememberedLink href="/leads" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
           <ArrowLeft className="size-4" />
           Leads
-        </Link>
+        </RememberedLink>
       </div>
 
       <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
@@ -598,13 +600,9 @@ export default async function LeadPage({ params, searchParams }: PageProps<"/lea
                       ) : null}
                     </Fact>
                   ) : null}
-                  <Fact label="Assigned agent">
+                  <Fact label={(lead.owner_ids?.length ?? 0) > 1 ? "Owners" : "Assigned agent"}>
                     {admin ? (
-                      <AssignAgentSelect
-                        leadId={lead.id}
-                        agentId={lead.assigned_agent_id}
-                        agents={team.filter((m) => m.is_active || m.id === lead.assigned_agent_id)}
-                      />
+                      <LeadOwnersEditor key={(lead.owner_ids ?? []).join(",")} leadId={lead.id} ownerIds={lead.owner_ids ?? []} team={team} />
                     ) : (
                       <AgentName name={lead.agent_name} />
                     )}

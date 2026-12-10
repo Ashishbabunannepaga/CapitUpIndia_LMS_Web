@@ -46,6 +46,7 @@ import {
   leadContactLogs,
   leadNoteReads,
   leadNotes,
+  leadOwners,
   leadTags,
   leadTransactions,
   leads,
@@ -62,6 +63,7 @@ import { duplicateState } from "./duplicates";
 import { AccessDeniedError, ConflictError, InvalidInputError, isTriggerError } from "./errors";
 import { DONE_MILESTONE_PREFIX, clientWithProduct, milestoneEvents, renewalEventTitle, renewalMode } from "./milestones";
 import { isStale, lastActivityAt } from "./stale";
+import { coOwnerListSql, eventScope, leadScope, OWNER_ALERT_PREFIX, ownedBy, ownerIdsOf, ownersOf, ownersOfLead } from "./owners";
 
 // Leads, their notes and contacts. These carry the rules the Supabase RLS
 // policies and triggers enforced:
@@ -74,7 +76,8 @@ import { isStale, lastActivityAt } from "./stale";
 // A lead the caller cannot see behaves exactly like one that does not exist.
 
 export type Lead = typeof leads.$inferSelect;
-export type LeadWithAgent = Lead & { agent_name: string | null };
+/** agent_name lists every owner ("Amit, Neha"); owner_ids has them all, first owner first. */
+export type LeadWithAgent = Lead & { agent_name: string | null; owner_ids?: string[] };
 export type LeadNote = typeof leadNotes.$inferSelect;
 export type LeadEvent = typeof events.$inferSelect;
 export type LeadContactLog = typeof leadContactLogs.$inferSelect;
@@ -177,7 +180,7 @@ function now(): string {
 
 /** The caller's lead scope (null for admins: everything). */
 function scope(actor: Actor): SQL | undefined {
-  return isAdmin(actor) ? undefined : eq(leads.assigned_agent_id, actor.id);
+  return leadScope(actor);
 }
 
 function pickFields(input: Partial<LeadFields>): Partial<LeadFields> {
@@ -350,12 +353,22 @@ async function findVisible(ctx: DataContext, actor: Actor, id: number): Promise<
   return lead;
 }
 
-function withNames<T extends { assigned_agent_id: string | null }>(rows: T[], team: Map<string, string>) {
-  return rows.map((row) => ({
-    ...row,
-    agent_name: row.assigned_agent_id ? (team.get(row.assigned_agent_id) ?? null) : null,
-  }));
+function withNames<T extends { assigned_agent_id: string | null; co_owner_list?: string | null }>(
+  rows: T[],
+  team: Map<string, string>,
+): (Omit<T, "co_owner_list"> & { agent_name: string | null; owner_ids: string[] })[] {
+  return rows.map(({ co_owner_list, ...row }) => {
+    const owner_ids = ownerIdsOf({ assigned_agent_id: row.assigned_agent_id, co_owner_list });
+    return {
+      ...row,
+      owner_ids,
+      agent_name: owner_ids.length ? owner_ids.map((id) => team.get(id) ?? "A former user").join(", ") : null,
+    };
+  });
 }
+
+/** A lead row with its co-owner list (see withNames). */
+const leadWithOwners = () => ({ ...getTableColumns(leads), co_owner_list: coOwnerListSql() });
 
 async function teamNames(ctx: DataContext): Promise<Map<string, string>> {
   const rows = await ctx.db.select({ id: profiles.id, full_name: profiles.full_name }).from(profiles);
@@ -366,7 +379,7 @@ async function teamNames(ctx: DataContext): Promise<Map<string, string>> {
 
 export async function getLead(ctx: DataContext, actor: Actor, id: number): Promise<LeadWithAgent | null> {
   const [lead, team] = await Promise.all([
-    ctx.db.query.leads.findFirst({ where: and(eq(leads.id, id), scope(actor)) }),
+    ctx.db.select(leadWithOwners()).from(leads).where(and(eq(leads.id, id), scope(actor))).get(),
     teamNames(ctx),
   ]);
   if (!lead) return null;
@@ -397,7 +410,7 @@ export type LeadPage = {
  */
 export async function getLeadPage(ctx: DataContext, actor: Actor, id: number): Promise<LeadPage | null> {
   const [found, team, notes, leadEvents, contacts, unread, tags, transactions] = await ctx.db.batch([
-    ctx.db.select().from(leads).where(and(eq(leads.id, id), scope(actor))).limit(1),
+    ctx.db.select(leadWithOwners()).from(leads).where(and(eq(leads.id, id), scope(actor))).limit(1),
     ctx.db
       .select({ id: profiles.id, full_name: profiles.full_name, role: profiles.role, is_active: profiles.is_active })
       .from(profiles)
@@ -406,7 +419,7 @@ export async function getLeadPage(ctx: DataContext, actor: Actor, id: number): P
     ctx.db
       .select()
       .from(events)
-      .where(and(eq(events.lead_id, id), isAdmin(actor) ? undefined : eq(events.assigned_agent_id, actor.id)))
+      .where(and(eq(events.lead_id, id), eventScope(actor)))
       .orderBy(asc(events.event_timestamp)),
     ctx.db
       .select()
@@ -486,7 +499,7 @@ function filterConditions(actor: Actor, filters: LeadFilters, today: string): SQ
   if (filters.type) conditions.push(eq(leads.type, filters.type));
   if (filters.business) conditions.push(eq(leads.business_type, filters.business));
   if (filters.agent === "unassigned") conditions.push(isNull(leads.assigned_agent_id));
-  else if (filters.agent) conditions.push(eq(leads.assigned_agent_id, filters.agent));
+  else if (filters.agent) conditions.push(ownedBy(filters.agent));
   if (filters.duplicates) conditions.push(eq(leads.is_duplicate, true));
   if (filters.group) conditions.push(eq(leads.company_group_id, filters.group));
   if (filters.stale) conditions.push(isStale);
@@ -539,6 +552,7 @@ export async function listLeads(
     last_activity_at: lastActivityAt,
     card_count: sql<number>`case when ${leads.account_id} is null then 1 else (select count(*) from leads c where c.account_id = leads.account_id) end`,
     group_name: sql<string | null>`(select g.name from company_groups g where g.id = leads.company_group_id)`,
+    co_owner_list: coOwnerListSql(),
   };
   const order = {
     name: [asc(leads.client_name_normalized), asc(leads.id)],
@@ -663,7 +677,7 @@ export async function getLeadEvents(ctx: DataContext, actor: Actor, leadId: numb
   return ctx.db
     .select()
     .from(events)
-    .where(and(eq(events.lead_id, leadId), isAdmin(actor) ? undefined : eq(events.assigned_agent_id, actor.id)))
+    .where(and(eq(events.lead_id, leadId), eventScope(actor)))
     .orderBy(asc(events.event_timestamp));
 }
 
@@ -821,6 +835,8 @@ export async function runLeadBatch(ctx: DataContext, statements: BatchItem<"sqli
 
 export type LeadChangeOptions = {
   notifyOwner?: boolean;
+  /** When the first owner changes, drop every co-owner too (Reassign: the lead is only theirs now). */
+  clearCoOwners?: boolean;
   renewal?: RenewalSettings;
   /**
    * When the renewal date moves because a policy year closed: the title the
@@ -862,7 +878,7 @@ export async function leadChangeStatements(
   actor: Actor | null,
   before: Lead,
   patch: Partial<Lead>,
-  { notifyOwner = true, renewal: preloaded, archiveDue, cycle }: LeadChangeOptions = {},
+  { notifyOwner = true, renewal: preloaded, archiveDue, cycle, clearCoOwners = false }: LeadChangeOptions = {},
 ): Promise<BatchItem<"sqlite">[]> {
   // `before` is the row as the caller read it; the guard makes sure it is
   // still the row in D1 when the batch runs.
@@ -893,6 +909,20 @@ export async function leadChangeStatements(
     leadVersionGuard(ctx, id, before.updated_at),
     ctx.db.update(leads).set(values).where(eq(leads.id, id)),
   ];
+  if (after.assigned_agent_id !== before.assigned_agent_id) {
+    // An unassigned lead has no co-owners; a co-owner who becomes the first
+    // owner leaves the co-owner list (reassigning drops them all).
+    statements.push(
+      ctx.db
+        .delete(leadOwners)
+        .where(
+          and(
+            eq(leadOwners.lead_id, id),
+            after.assigned_agent_id && !clearCoOwners ? eq(leadOwners.user_id, after.assigned_agent_id) : undefined,
+          ),
+        ),
+    );
+  }
   // The countdown of the current date; kept due dates of closed years ("DONE ...") stay.
   const system = and(
     eq(events.lead_id, id),
@@ -976,6 +1006,22 @@ function assignmentNotice(
     title: `New lead assigned: ${clientWithProduct(lead.client_name, lead.policy_product)}`.slice(0, 300),
     body: `${actor.full_name} assigned it to you${lead.renewal_date ? `. Renews ${formatDate(lead.renewal_date)}` : ""}.`.slice(0, 2000),
     lead_id: leadId as number,
+  };
+}
+
+/** The bell (and WhatsApp) message telling someone they are now an owner of a lead. */
+function ownerNotice(
+  actor: Actor,
+  userId: string,
+  lead: Pick<Lead, "client_name" | "policy_product" | "renewal_date">,
+  leadId: number,
+): typeof notifications.$inferInsert {
+  return {
+    user_id: userId,
+    kind: "other",
+    title: `${OWNER_ALERT_PREFIX} ${clientWithProduct(lead.client_name, lead.policy_product)}`.slice(0, 300),
+    body: `${actor.full_name} made you an owner of this lead${lead.renewal_date ? `. Renews ${formatDate(lead.renewal_date)}` : ""}.`.slice(0, 2000),
+    lead_id: leadId,
   };
 }
 
@@ -1247,7 +1293,9 @@ export async function reassignLeads(ctx: DataContext, actor: Actor, ids: number[
   let moved = 0;
   for (const before of befores) {
     if (before.assigned_agent_id === agentId) continue;
-    statements.push(...(await leadChangeStatements(ctx, actor, before, { assigned_agent_id: agentId }, { notifyOwner: false })));
+    statements.push(
+      ...(await leadChangeStatements(ctx, actor, before, { assigned_agent_id: agentId }, { notifyOwner: false, clearCoOwners: true })),
+    );
     moved++;
   }
   if (moved === 0) return 0;
@@ -1265,11 +1313,163 @@ export async function reassignLeads(ctx: DataContext, actor: Actor, ids: number[
   return moved;
 }
 
+/** At most this many owners on one lead. */
+export const MAX_LEAD_OWNERS = 6;
+
+async function assertActiveMembers(ctx: DataContext, ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  const found = await ctx.db
+    .select({ id: profiles.id })
+    .from(profiles)
+    .where(and(inArray(profiles.id, ids), eq(profiles.is_active, true)));
+  if (found.length !== ids.length) throw new InvalidInputError("Pick active team members only.");
+}
+
+/**
+ * Sets every owner of a lead at once (equal co-owners). The current first
+ * owner stays first while they remain an owner; otherwise the first person
+ * listed takes their place (and its renewal entries). No owners = unassigned.
+ * New owners get a bell message; an audit row records the change. Admins only.
+ */
+export async function setLeadOwners(ctx: DataContext, actor: Actor, id: number, ownerIds: string[]): Promise<string[]> {
+  assertAdmin(actor);
+  const wanted = [...new Set(ownerIds.filter((o) => typeof o === "string" && o))];
+  if (wanted.length > MAX_LEAD_OWNERS) throw new InvalidInputError(`A lead can have at most ${MAX_LEAD_OWNERS} owners.`);
+  await assertActiveMembers(ctx, wanted);
+  const before = await findVisible(ctx, actor, id);
+  const current = await ownersOfLead(ctx, id);
+  const first = wanted.length === 0 ? null : before.assigned_agent_id && wanted.includes(before.assigned_agent_id) ? before.assigned_agent_id : wanted[0];
+  const coOwners = wanted.filter((o) => o !== first);
+  const next = first ? [first, ...coOwners] : [];
+  if (next.length === current.length && next.every((o) => current.includes(o)) && first === before.assigned_agent_id) return current;
+
+  const statements: BatchItem<"sqlite">[] = [
+    ...(await leadChangeStatements(ctx, actor, before, { assigned_agent_id: first }, { notifyOwner: false })),
+    ctx.db
+      .delete(leadOwners)
+      .where(and(eq(leadOwners.lead_id, id), coOwners.length ? notInArray(leadOwners.user_id, coOwners) : undefined)),
+    ...coOwners.map((userId) => ctx.db.insert(leadOwners).values({ lead_id: id, user_id: userId, added_by: actor.id }).onConflictDoNothing()),
+    auditInsert(ctx, actor, "lead_owners", id, "UPDATE", { owners: current }, { owners: next }),
+  ];
+  for (const userId of next) {
+    if (current.includes(userId) || userId === actor.id) continue;
+    statements.push(ctx.db.insert(notifications).values(ownerNotice(actor, userId, before, id)));
+  }
+  await runLeadBatch(ctx, statements);
+  return next;
+}
+
+/**
+ * Adds one person as an owner of many leads (bulk "Add co-owner"): an
+ * unassigned lead becomes theirs, any other lead gains them as a co-owner.
+ * One bell message. Admins only. Returns how many leads gained them.
+ */
+export async function addLeadOwner(ctx: DataContext, actor: Actor, ids: number[], userId: string): Promise<number> {
+  assertAdmin(actor);
+  const unique = [...new Set(ids)].filter((i) => Number.isInteger(i) && i > 0);
+  if (unique.length === 0) throw new InvalidInputError("Select at least one lead.");
+  if (unique.length > BULK_LIMIT) throw new InvalidInputError(`Change at most ${BULK_LIMIT} leads at a time.`);
+  if (!userId) throw new InvalidInputError("Pick who to add.");
+  await assertActiveMembers(ctx, [userId]);
+  const befores = await ctx.db.select().from(leads).where(inArray(leads.id, unique));
+  const owners = await ownersOf(ctx, unique);
+  const statements: BatchItem<"sqlite">[] = [];
+  let added = 0;
+  let lastAdded = 0;
+  for (const before of befores) {
+    const current = owners.get(before.id) ?? [];
+    if (current.includes(userId)) continue;
+    if (current.length >= MAX_LEAD_OWNERS) continue;
+    if (!before.assigned_agent_id) {
+      statements.push(...(await leadChangeStatements(ctx, actor, before, { assigned_agent_id: userId }, { notifyOwner: false })));
+    } else {
+      statements.push(
+        ctx.db.insert(leadOwners).values({ lead_id: before.id, user_id: userId, added_by: actor.id }).onConflictDoNothing(),
+        auditInsert(ctx, actor, "lead_owners", before.id, "UPDATE", { owners: current }, { owners: [...current, userId] }),
+      );
+    }
+    added++;
+    lastAdded = before.id;
+  }
+  if (added === 0) return 0;
+  if (userId !== actor.id) {
+    statements.push(
+      ctx.db.insert(notifications).values({
+        user_id: userId,
+        kind: "other",
+        title: `${OWNER_ALERT_PREFIX} ${added === 1 ? "you now own 1 more lead" : `you now own ${added} more leads`}`,
+        body: `${actor.full_name} added you as an owner. Open Leads to see them.`.slice(0, 2000),
+        // One lead: link it, so WhatsApp can carry the lead's link.
+        ...(added === 1 ? { lead_id: lastAdded } : {}),
+      }),
+    );
+  }
+  await runLeadBatch(ctx, statements);
+  return added;
+}
+
+/**
+ * Shares many leads out across several active team members in turn, earliest
+ * renewal first, so each gets an even count and a fair mix of urgent ones.
+ * One batch, an audit row per lead that changes hands, one bell message per
+ * agent. Admins only. Returns how many leads each agent received (by id; a
+ * lead already theirs is not counted).
+ */
+export async function distributeLeads(
+  ctx: DataContext,
+  actor: Actor,
+  ids: number[],
+  agentIds: string[],
+): Promise<Record<string, number>> {
+  assertAdmin(actor);
+  const unique = [...new Set(ids)].filter((id) => Number.isInteger(id) && id > 0);
+  if (unique.length === 0) throw new InvalidInputError("Select at least one lead.");
+  if (unique.length > BULK_LIMIT) throw new InvalidInputError(`Share out at most ${BULK_LIMIT} leads at a time.`);
+  const agents = [...new Set(agentIds.filter((id) => typeof id === "string" && id))];
+  if (agents.length === 0) throw new InvalidInputError("Pick at least one agent to share the leads with.");
+  const activeAgents = await ctx.db
+    .select({ id: profiles.id })
+    .from(profiles)
+    .where(and(inArray(profiles.id, agents), eq(profiles.is_active, true)));
+  if (activeAgents.length !== agents.length) throw new InvalidInputError("Pick active team members only.");
+
+  const befores = await ctx.db.select().from(leads).where(inArray(leads.id, unique));
+  // Earliest renewal first (no date last), then oldest lead: the order the turns go in.
+  befores.sort(
+    (a, b) =>
+      (a.renewal_date ?? "9999-12-31").localeCompare(b.renewal_date ?? "9999-12-31") || a.id - b.id,
+  );
+  const statements: BatchItem<"sqlite">[] = [];
+  const given: Record<string, number> = Object.fromEntries(agents.map((id) => [id, 0]));
+  for (const [i, before] of befores.entries()) {
+    const agentId = agents[i % agents.length];
+    if (before.assigned_agent_id === agentId) continue;
+    statements.push(
+      ...(await leadChangeStatements(ctx, actor, before, { assigned_agent_id: agentId }, { notifyOwner: false, clearCoOwners: true })),
+    );
+    given[agentId]++;
+  }
+  for (const agentId of agents) {
+    const n = given[agentId];
+    if (n === 0 || agentId === actor.id) continue;
+    statements.push(
+      ctx.db.insert(notifications).values({
+        user_id: agentId,
+        kind: "other",
+        title: n === 1 ? "1 lead assigned to you" : `${n} leads assigned to you`,
+        body: `${actor.full_name} shared them out across the team. Open Leads to see them.`.slice(0, 2000),
+      }),
+    );
+  }
+  await runLeadBatch(ctx, statements);
+  return given;
+}
+
 /** What someone leaving the team still holds: their leads and their open tasks and meetings. */
 export async function countBook(ctx: DataContext, actor: Actor, userId: string): Promise<{ leads: number; tasks: number }> {
   assertAdmin(actor);
   const [[leadCount], [taskCount]] = await ctx.db.batch([
-    ctx.db.select({ n: count() }).from(leads).where(eq(leads.assigned_agent_id, userId)),
+    ctx.db.select({ n: count() }).from(leads).where(ownedBy(userId)),
     ctx.db
       .select({ n: count() })
       .from(events)
@@ -1310,11 +1510,35 @@ export async function handOverBook(
       .limit(HANDOVER_BATCH);
     if (befores.length === 0) break;
     const statements: BatchItem<"sqlite">[] = [];
+    const owners = await ownersOf(ctx, befores.map((b) => b.id));
     for (const before of befores) {
-      statements.push(...(await leadChangeStatements(ctx, actor, before, { assigned_agent_id: toId }, { notifyOwner: false, renewal })));
+      // With nobody named to take over, a lead someone else co-owns stays with them.
+      const next = toId ?? owners.get(before.id)?.find((id) => id !== fromId) ?? null;
+      statements.push(...(await leadChangeStatements(ctx, actor, before, { assigned_agent_id: next }, { notifyOwner: false, renewal })));
     }
     await runLeadBatch(ctx, statements);
     moved += befores.length;
+  }
+
+  // Leads they co-owned: the receiver takes their place (unless already an owner).
+  const coOwned = await ctx.db
+    .select({ lead_id: leadOwners.lead_id, first: leads.assigned_agent_id })
+    .from(leadOwners)
+    .innerJoin(leads, eq(leads.id, leadOwners.lead_id))
+    .where(eq(leadOwners.user_id, fromId));
+  if (coOwned.length > 0) {
+    const steps: BatchItem<"sqlite">[] = [];
+    if (toId) {
+      for (const row of coOwned.filter((r) => r.first !== toId)) {
+        steps.push(ctx.db.insert(leadOwners).values({ lead_id: row.lead_id, user_id: toId, added_by: actor.id }).onConflictDoNothing());
+      }
+    }
+    steps.push(ctx.db.delete(leadOwners).where(eq(leadOwners.user_id, fromId)));
+    steps.push(
+      auditInsert(ctx, actor, "lead_owners", `handover:${fromId}`, "UPDATE", { co_owner: fromId, leads: coOwned.length }, { co_owner: toId, leads: coOwned.length }),
+    );
+    await ctx.db.batch(steps as [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]]);
+    moved += coOwned.length;
   }
 
   const open = and(eq(events.assigned_agent_id, fromId), eq(events.is_system_generated, false), eq(events.is_completed, false));
@@ -1366,6 +1590,7 @@ export const EXPORT_LIMIT = 5000;
 // only table unqualified, and a bare "id" inside the subquery would be x.id.
 const exportColumns = () => ({
   ...getTableColumns(leads),
+  co_owner_list: coOwnerListSql(),
   tag_list: sql<string | null>`(select group_concat(t.tag, '|') from ${leadTags} t where t.lead_id = ${leads.id})`,
   tx: sql<string | null>`(select json_object('transaction_date', x.transaction_date, 'policy_start_date', x.policy_start_date,
     'policy_end_date', x.policy_end_date, 'premium', x.premium, 'insurer', x.insurer, 'policy_number', x.policy_number,
@@ -1374,7 +1599,7 @@ const exportColumns = () => ({
     order by x.transaction_date desc, x.id desc limit 1)`,
 });
 
-function shapeExport(rows: (Lead & { tag_list: string | null; tx: string | null })[], team: Map<string, string>): ExportedLead[] {
+function shapeExport(rows: (Lead & { tag_list: string | null; tx: string | null; co_owner_list: string | null })[], team: Map<string, string>): ExportedLead[] {
   return withNames(
     rows.map(({ tag_list, tx, ...lead }) => ({
       ...lead,
@@ -1732,9 +1957,10 @@ export async function listPolicyCards(ctx: DataContext, actor: Actor, leadId: nu
     lead.account_id === null
       ? [lead]
       : await ctx.db.select().from(leads).where(eq(leads.account_id, lead.account_id)).orderBy(asc(leads.id));
-  const team = await teamNames(ctx);
+  const [team, owners] = await Promise.all([teamNames(ctx), ownersOf(ctx, rows.map((r) => r.id))]);
   return rows.map((row) => {
-    const visible = isAdmin(actor) || row.assigned_agent_id === actor.id;
+    const rowOwners = owners.get(row.id) ?? [];
+    const visible = isAdmin(actor) || rowOwners.includes(actor.id);
     return {
       id: row.id,
       policy_product: row.policy_product,
@@ -1744,7 +1970,7 @@ export async function listPolicyCards(ctx: DataContext, actor: Actor, leadId: nu
       renewal_date: visible ? row.renewal_date : null,
       premium_inr: visible ? row.premium_inr : null,
       client_code: visible ? row.client_code : null,
-      assigned_agent_name: row.assigned_agent_id ? (team.get(row.assigned_agent_id) ?? "Unassigned") : "Unassigned",
+      assigned_agent_name: rowOwners.length ? rowOwners.map((id) => team.get(id) ?? "A former user").join(", ") : "Unassigned",
       visible,
     };
   });
@@ -1796,7 +2022,8 @@ export async function linkPolicyCards(ctx: DataContext, actor: Actor, leadId: nu
   const accountId = lead.account_id ?? lead.id;
   if (other.account_id !== null && other.account_id === accountId) return;
   const moving = other.account_id === null ? [other] : await ctx.db.select().from(leads).where(eq(leads.account_id, other.account_id));
-  if (!isAdmin(actor) && moving.some((row) => row.assigned_agent_id !== actor.id)) {
+  const movingOwners = isAdmin(actor) ? null : await ownersOf(ctx, moving.map((row) => row.id));
+  if (movingOwners && moving.some((row) => !movingOwners.get(row.id)?.includes(actor.id))) {
     throw new AccessDeniedError("Some cards of that company belong to someone else. Ask your admin to link them.");
   }
   const statements: BatchItem<"sqlite">[] = [];

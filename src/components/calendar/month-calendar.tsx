@@ -2,11 +2,14 @@
 
 import { useState } from "react";
 import { LeadLink } from "@/components/leads/lead-link";
-import { CalendarClock, CheckCircle2, ChevronLeft, ChevronRight } from "lucide-react";
+import { CalendarClock, CheckCircle2, ChevronLeft, ChevronRight, UserX } from "lucide-react";
+
+import { AssignAgentSelect } from "@/components/leads/lead-detail-actions";
 
 import { TaskList, type TaskEditing, type TaskItem } from "@/components/my-day/my-day-widgets";
 import { Button } from "@/components/ui/button";
 import { ClockTime } from "@/components/ui/clock";
+import { calendarHref, gridDays, shiftMonth, type CalendarFilter } from "@/lib/calendar-view";
 import { formatDate } from "@/lib/dates";
 import {
   CALENDAR_CATEGORIES,
@@ -48,33 +51,12 @@ export type CalendarEntry = {
   gridTask?: { priority: TaskPriority; status: TaskStatus; personal: boolean };
 };
 
-type Filter = "all" | CalendarCategory;
-
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 const monthLabelFormat = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
 
 function monthLabel(month: string): string {
   return monthLabelFormat.format(new Date(`${month}-01T00:00:00Z`));
-}
-
-function shiftMonth(month: string, by: number): string {
-  const d = new Date(`${month}-01T00:00:00Z`);
-  d.setUTCMonth(d.getUTCMonth() + by);
-  return d.toISOString().slice(0, 7);
-}
-
-/** The 6-week grid (Monday first) covering a month. */
-function gridDays(month: string): string[] {
-  const first = new Date(`${month}-01T00:00:00Z`);
-  const offset = (first.getUTCDay() + 6) % 7;
-  const start = new Date(first);
-  start.setUTCDate(start.getUTCDate() - offset);
-  return Array.from({ length: 42 }, (_, i) => {
-    const d = new Date(start);
-    d.setUTCDate(d.getUTCDate() + i);
-    return d.toISOString().slice(0, 10);
-  });
 }
 
 const RENEWAL_PILLS: readonly CalendarPill[] = ["gmc_renewal", "retail_renewal", "retail_won"];
@@ -99,31 +81,56 @@ function cellLabel(category: CalendarPill, n: number, product?: string): string 
 }
 
 /** Month grid of renewals and tasks, with the selected day's list beside it. */
+/** A renewal of a lead nobody owns yet (tasks and meetings always have someone). */
+function isUnassigned(entry: CalendarEntry): boolean {
+  return entry.isRenewal && !entry.assigneeId && !entry.gridTask;
+}
+
+/**
+ * Month grid of renewals and tasks, with the selected day's list beside it.
+ * The month comes from the URL (the page loads only that month); the chip
+ * is kept in the URL too, without a reload, so both are remembered.
+ */
 export function MonthCalendar({
   entries,
   today,
-  initialMonth,
+  month,
+  initialFilter = "all",
   showAgent,
+  assignAgents,
   editing,
 }: {
   entries: CalendarEntry[];
   today: string;
-  initialMonth: string;
+  /** YYYY-MM shown; entries cover its 6-week grid. */
+  month: string;
+  initialFilter?: CalendarFilter;
   showAgent: boolean;
+  /** Admins: an "Unassigned" chip, and a picker to give an unassigned renewal's lead to an agent. */
+  assignAgents?: { id: string; full_name: string }[];
   /** Lets people edit their tasks and meetings from the day list. */
   editing?: TaskEditing;
 }) {
-  const [month, setMonth] = useState(initialMonth);
-  const [selected, setSelected] = useState(today.startsWith(initialMonth) ? today : `${initialMonth}-01`);
+  const [selected, setSelected] = useState(today.startsWith(month) ? today : `${month}-01`);
+  const [filter, setFilterState] = useState<CalendarFilter>(initialFilter);
+  const setFilter = (next: CalendarFilter) => {
+    setFilterState(next);
+    window.history.replaceState(null, "", calendarHref({ month, show: next }, today));
+  };
 
-  const [filter, setFilter] = useState<Filter>("all");
-
-  const totals = new Map<CalendarCategory, number>();
+  const totals = new Map<CalendarFilter, number>();
   for (const entry of entries) {
     if (!entry.date.startsWith(month)) continue;
     for (const c of entry.categories) totals.set(c, (totals.get(c) ?? 0) + 1);
+    if (isUnassigned(entry)) totals.set("unassigned", (totals.get("unassigned") ?? 0) + 1);
   }
-  const shown = filter === "all" ? entries : entries.filter((e) => e.categories.includes(filter));
+  const shown =
+    filter === "all"
+      ? entries
+      : filter === "unassigned"
+        ? entries.filter(isUnassigned)
+        : entries.filter((e) => e.categories.includes(filter));
+  const chips: CalendarFilter[] = ["all", ...CALENDAR_CATEGORIES, ...(assignAgents ? (["unassigned"] as const) : [])];
 
   const byDay = new Map<string, CalendarEntry[]>();
   for (const entry of shown) {
@@ -158,20 +165,26 @@ export function MonthCalendar({
         <header className="mb-3 flex items-center justify-between">
           <h2 className="font-semibold">{monthLabel(month)}</h2>
           <div className="flex items-center gap-1">
-            <Button variant="ghost" size="sm" onClick={() => setMonth(shiftMonth(month, -1))} aria-label="Previous month">
-              <ChevronLeft />
+            <Button asChild variant="ghost" size="sm">
+              <Link href={calendarHref({ month: shiftMonth(month, -1), show: filter }, today)} scroll={false} aria-label="Previous month">
+                <ChevronLeft />
+              </Link>
             </Button>
-            <Button variant="ghost" size="sm" onClick={() => setMonth(today.slice(0, 7))}>
-              Today
+            <Button asChild variant="ghost" size="sm">
+              <Link href={calendarHref({ month: today.slice(0, 7), show: filter }, today)} scroll={false}>
+                Today
+              </Link>
             </Button>
-            <Button variant="ghost" size="sm" onClick={() => setMonth(shiftMonth(month, 1))} aria-label="Next month">
-              <ChevronRight />
+            <Button asChild variant="ghost" size="sm">
+              <Link href={calendarHref({ month: shiftMonth(month, 1), show: filter }, today)} scroll={false} aria-label="Next month">
+                <ChevronRight />
+              </Link>
             </Button>
           </div>
         </header>
 
         <div className="mb-3 flex flex-wrap gap-1.5" role="group" aria-label="Calendar filter">
-          {(["all", ...CALENDAR_CATEGORIES] as const).map((option) => {
+          {chips.map((option) => {
             const active = filter === option;
             const count = option === "all" ? undefined : (totals.get(option) ?? 0);
             return (
@@ -185,17 +198,21 @@ export function MonthCalendar({
                   active
                     ? option === "all"
                       ? "border-primary bg-primary text-primary-foreground"
-                      : CALENDAR_CATEGORY_STYLES[option].chip
+                      : option === "unassigned"
+                        ? "border-amber-300 bg-amber-500 text-white"
+                        : CALENDAR_CATEGORY_STYLES[option].chip
                     : "bg-card text-foreground hover:bg-accent",
                 )}
               >
-                {option === "all" ? null : (
+                {option === "all" ? null : option === "unassigned" ? (
+                  <UserX className={cn("size-3.5", active ? "text-white" : "text-amber-600")} aria-hidden="true" />
+                ) : (
                   <span
                     className={cn("size-2 rounded-full", active ? "bg-white" : CALENDAR_CATEGORY_STYLES[option].dot)}
                     aria-hidden="true"
                   />
                 )}
-                {option === "all" ? "All" : CALENDAR_CATEGORY_LABELS[option]}
+                {option === "all" ? "All" : option === "unassigned" ? "Unassigned" : CALENDAR_CATEGORY_LABELS[option]}
                 {count !== undefined ? <span className="tabular-nums opacity-75">{count}</span> : null}
               </button>
             );
@@ -214,7 +231,7 @@ export function MonthCalendar({
             const items = byDay.get(day) ?? [];
             // One tile per colour, and per product for renewals ("2 Fire", "1 GMC").
             const counts = CALENDAR_PILLS.flatMap((c): { key: string; c: CalendarPill; n: number; product?: string }[] => {
-              if (!pillMatchesFilter(c, filter)) return [];
+              if (filter !== "unassigned" && !pillMatchesFilter(c, filter)) return [];
               const matching = items.filter((i) => calendarPills(i.categories).includes(c));
               if (matching.length === 0) return [];
               if (!RENEWAL_PILLS.includes(c)) return [{ key: c, c, n: matching.length }];
@@ -316,6 +333,24 @@ export function MonthCalendar({
                         · <ClockTime timestamp={entry.timestamp} />
                         {showAgent && entry.agentName ? ` · ${entry.agentName}` : ""}
                       </p>
+                      {showAgent && isUnassigned(entry) ? (
+                        <div className="mt-1 flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-700">
+                            <UserX className="size-3.5" aria-hidden="true" />
+                            Unassigned
+                          </span>
+                          {assignAgents && entry.leadId && !entry.isCompleted ? (
+                            <div className="w-40">
+                              <AssignAgentSelect
+                                leadId={entry.leadId}
+                                agentId={null}
+                                agents={assignAgents}
+                                label={`Assign ${entry.leadName ?? "this lead"} to`}
+                              />
+                            </div>
+                          ) : null}
+                        </div>
+                      ) : null}
                     </div>
                   </li>
                 ))}

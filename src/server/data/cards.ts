@@ -5,7 +5,8 @@ import { and, eq } from "drizzle-orm";
 import { sniffImage } from "@/lib/visiting-cards";
 
 import { leads, visitingCardPreviews } from "../db/schema";
-import { isAdmin, type Actor } from "./actor";
+import type { Actor } from "./actor";
+import { leadScope } from "./owners";
 import { auditInsert } from "./audit";
 import type { DataContext } from "./context";
 import { InvalidInputError } from "./errors";
@@ -76,7 +77,7 @@ export async function cardForLead(
 ): Promise<CardImage | null> {
   const lead = await ctx.db.query.leads.findFirst({
     columns: { visiting_card_path: true },
-    where: and(eq(leads.id, leadId), isAdmin(actor) ? undefined : eq(leads.assigned_agent_id, actor.id)),
+    where: and(eq(leads.id, leadId), leadScope(actor)),
   });
   const path = lead?.visiting_card_path;
   if (!path) return null;
@@ -101,7 +102,7 @@ export async function attachCardToLead(
   preview?: Uint8Array | null,
 ): Promise<void> {
   const before = await ctx.db.query.leads.findFirst({
-    where: and(eq(leads.id, leadId), isAdmin(actor) ? undefined : eq(leads.assigned_agent_id, actor.id)),
+    where: and(eq(leads.id, leadId), leadScope(actor)),
   });
   if (!before) throw new InvalidInputError("That lead no longer exists or isn't yours.");
   const path = await uploadCard(ctx, actor, bytes, preview);

@@ -12,6 +12,7 @@ import {
   leadContactLogs,
   leadNoteReads,
   leadNotes,
+  leadOwners,
   leadTags,
   leadTransactions,
   leads,
@@ -49,6 +50,8 @@ type Snapshot = {
   playbook_tasks: (typeof playbookTasks.$inferSelect)[];
   /** Task Grid tasks linked to the lead (the delete unlinks them; restoring links them again). */
   work_task_ids: number[];
+  /** Its co-owners (missing in snapshots from before co-owners existed). */
+  co_owners?: (typeof leadOwners.$inferSelect)[];
 };
 
 /**
@@ -60,7 +63,7 @@ export async function deleteLeadToBin(ctx: DataContext, actor: Actor, id: number
   assertAdmin(actor);
   const lead = await ctx.db.query.leads.findFirst({ where: eq(leads.id, id) });
   if (!lead) throw new InvalidInputError("That lead no longer exists or isn't yours.");
-  const [leadEvents, notes, tags, transactions, contacts, playbook, tasks] = await ctx.db.batch([
+  const [leadEvents, notes, tags, transactions, contacts, playbook, tasks, coOwners] = await ctx.db.batch([
     ctx.db.select().from(events).where(eq(events.lead_id, id)),
     ctx.db.select().from(leadNotes).where(eq(leadNotes.lead_id, id)),
     ctx.db.select().from(leadTags).where(eq(leadTags.lead_id, id)),
@@ -68,6 +71,7 @@ export async function deleteLeadToBin(ctx: DataContext, actor: Actor, id: number
     ctx.db.select().from(leadContactLogs).where(eq(leadContactLogs.lead_id, id)),
     ctx.db.select().from(playbookTasks).where(eq(playbookTasks.lead_id, id)),
     ctx.db.select({ id: workTasks.id }).from(workTasks).where(eq(workTasks.lead_id, id)),
+    ctx.db.select().from(leadOwners).where(eq(leadOwners.lead_id, id)),
   ]);
   const noteIds = notes.map((n) => n.id);
   const noteReads: Snapshot["note_reads"] = [];
@@ -84,6 +88,7 @@ export async function deleteLeadToBin(ctx: DataContext, actor: Actor, id: number
     contacts,
     playbook_tasks: playbook,
     work_task_ids: tasks.map((t) => t.id),
+    co_owners: coOwners,
   };
   const stamp = new Date().toISOString();
   await ctx.db.batch([
@@ -185,6 +190,12 @@ export async function restoreDeletedLead(ctx: DataContext, actor: Actor, leadId:
     ...chunkedInserts(ctx, leadTransactions, snapshot.transactions ?? []),
     ...chunkedInserts(ctx, leadContactLogs, snapshot.contacts ?? []),
     ...chunkedInserts(ctx, playbookTasks, snapshot.playbook_tasks ?? []),
+    // Co-owners who are still active, and only while the lead has a first owner.
+    ...chunkedInserts(
+      ctx,
+      leadOwners,
+      owner ? (snapshot.co_owners ?? []).filter((o) => active.has(o.user_id) && o.user_id !== owner) : [],
+    ),
   ];
   const taskIds = snapshot.work_task_ids ?? [];
   for (let i = 0; i < taskIds.length; i += 90) {

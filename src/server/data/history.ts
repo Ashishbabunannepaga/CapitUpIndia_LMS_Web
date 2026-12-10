@@ -3,8 +3,9 @@ import "server-only";
 import { and, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 
 import { auditLogs, events, leadContactLogs, leadNotes, leads, profiles } from "../db/schema";
-import { assertAdmin, isAdmin, type Actor } from "./actor";
+import { assertAdmin, type Actor } from "./actor";
 import type { DataContext } from "./context";
+import { eventScope, leadScope } from "./owners";
 import { InvalidInputError } from "./errors";
 
 // A lead's history and the admins' audit log. Both read rows that already
@@ -148,8 +149,8 @@ function eventAuditItem(row: typeof auditLogs.$inferSelect, names: Map<string, s
  * as on the lead page. Null when the caller cannot see the lead.
  */
 export async function leadHistory(ctx: DataContext, actor: Actor, leadId: number, limit = 300): Promise<HistoryItem[] | null> {
-  const scope = isAdmin(actor) ? undefined : eq(leads.assigned_agent_id, actor.id);
-  const myEvents = isAdmin(actor) ? undefined : eq(events.assigned_agent_id, actor.id);
+  const scope = leadScope(actor);
+  const myEvents = eventScope(actor);
   const record = String(leadId);
   const [found, leadAudit, eventRows, notes, contacts] = await ctx.db.batch([
     ctx.db.select({ id: leads.id }).from(leads).where(and(eq(leads.id, leadId), scope)).limit(1),

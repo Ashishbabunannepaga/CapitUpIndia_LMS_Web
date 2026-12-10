@@ -7,7 +7,8 @@ import { isActiveClientStatus } from "@/lib/domain";
 import { sniffImage } from "@/lib/visiting-cards";
 
 import { POLICY_DOC_STATUSES, leadTransactions, leads } from "../db/schema";
-import { assertAdmin, isAdmin, type Actor } from "./actor";
+import { assertAdmin, type Actor } from "./actor";
+import { leadScope } from "./owners";
 import { auditInsert } from "./audit";
 import type { DataContext } from "./context";
 import { InvalidInputError } from "./errors";
@@ -44,7 +45,7 @@ function isPolicyDocStatus(value: unknown): value is PolicyDocStatus {
 async function visibleLead(ctx: DataContext, actor: Actor, leadId: number) {
   const lead = await ctx.db.query.leads.findFirst({
     columns: { id: true, status: true, assigned_agent_id: true },
-    where: and(eq(leads.id, leadId), isAdmin(actor) ? undefined : eq(leads.assigned_agent_id, actor.id)),
+    where: and(eq(leads.id, leadId), leadScope(actor)),
   });
   if (!lead) throw new InvalidInputError(NOT_FOUND);
   return lead;
@@ -88,7 +89,7 @@ export async function storePolicyDoc(ctx: DataContext, leadId: number, file: Pol
 export async function listLeadTransactions(ctx: DataContext, actor: Actor, leadId: number): Promise<LeadTransaction[]> {
   const lead = await ctx.db.query.leads.findFirst({
     columns: { id: true },
-    where: and(eq(leads.id, leadId), isAdmin(actor) ? undefined : eq(leads.assigned_agent_id, actor.id)),
+    where: and(eq(leads.id, leadId), leadScope(actor)),
   });
   if (!lead) return [];
   return ctx.db
@@ -166,7 +167,7 @@ export async function policyDocument(ctx: DataContext, actor: Actor, transaction
     .select({ path: leadTransactions.policy_doc_path, name: leadTransactions.policy_doc_name, mime: leadTransactions.policy_doc_mime })
     .from(leadTransactions)
     .innerJoin(leads, eq(leads.id, leadTransactions.lead_id))
-    .where(and(eq(leadTransactions.id, transactionId), isAdmin(actor) ? undefined : eq(leads.assigned_agent_id, actor.id)))
+    .where(and(eq(leadTransactions.id, transactionId), leadScope(actor)))
     .limit(1);
   if (!row?.path) return null;
   const object = await ctx.cards.get(row.path);

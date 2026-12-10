@@ -457,6 +457,28 @@ export const leadNotes = sqliteTable(
  * adding it did not touch `leads` (changing that table means a rebuild that
  * deletes every event and note on D1).
  */
+/**
+ * Co-owners of a lead besides leads.assigned_agent_id. Every owner is equal:
+ * each sees and works the lead, gets its renewal reminders and counts it in
+ * their numbers. assigned_agent_id stays the first owner (null = unassigned,
+ * and then this table has no rows for the lead); the data layer keeps a
+ * co-owner out of this table when they are the first owner.
+ */
+export const leadOwners = sqliteTable(
+  "lead_owners",
+  {
+    lead_id: integer("lead_id")
+      .notNull()
+      .references(() => leads.id, { onDelete: "cascade" }),
+    user_id: text("user_id")
+      .notNull()
+      .references(() => profiles.id, { onDelete: "cascade" }),
+    added_by: text("added_by").references(() => profiles.id, { onDelete: "set null" }),
+    created_at: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.lead_id, t.user_id] }), index("lead_owners_user_idx").on(t.user_id, t.lead_id)],
+);
+
 export const leadTags = sqliteTable(
   "lead_tags",
   {

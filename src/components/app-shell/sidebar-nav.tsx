@@ -3,7 +3,8 @@
 import Link, { useLinkStatus } from "next/link";
 import { usePathname } from "next/navigation";
 
-import { navForRole, type Access } from "@/lib/navigation";
+import { navForRole, type Access, type NavItem } from "@/lib/navigation";
+import { useRememberedHref } from "./remember-filters";
 import { cn } from "@/lib/utils";
 
 /**
@@ -23,6 +24,50 @@ function PendingBar() {
           : "scale-x-0 opacity-0 transition-opacity duration-150",
       )}
     />
+  );
+}
+
+function NavLink({
+  item,
+  active,
+  badge,
+  onNavigate,
+}: {
+  item: NavItem;
+  active: boolean;
+  badge?: number;
+  onNavigate?: () => void;
+}) {
+  // Leads and Calendar open with the filters the person last left them on.
+  const href = useRememberedHref(item.href);
+  const Icon = item.icon;
+  return (
+    <Link
+      href={href}
+      onClick={onNavigate}
+      aria-current={active ? "page" : undefined}
+      className={cn(
+        "group relative flex h-9 items-center gap-2.5 rounded-lg px-3 text-sm font-medium text-sidebar-foreground/75 transition-colors duration-150 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+        active && "bg-white/[0.08] text-sidebar-accent-foreground shadow-[inset_0_1px_0_rgb(255_255_255/0.08)]",
+      )}
+    >
+      {active ? (
+        <span aria-hidden="true" className="absolute top-1/2 -left-3 h-4 w-0.5 -translate-y-1/2 rounded-r-full bg-gold-400" />
+      ) : null}
+      <Icon
+        className={cn(
+          "size-4 transition-colors",
+          active ? "text-sidebar-primary" : "text-sidebar-foreground/50 group-hover:text-sidebar-foreground/80",
+        )}
+      />
+      {item.title}
+      <PendingBar />
+      {badge ? (
+        <span className="ml-auto font-mono text-xs text-gold-300 tabular-nums" title={`${badge} ${item.badgeLabel ?? ""}`.trim()}>
+          {badge > 99 ? "99+" : badge}
+        </span>
+      ) : null}
+    </Link>
   );
 }
 
@@ -50,46 +95,15 @@ export function SidebarNav({
           <p className="px-3 pb-2 text-xs text-sidebar-foreground/50">
             {section.title}
           </p>
-          {section.items.map((item) => {
-            const active = item.href === current;
-            const Icon = item.icon;
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                onClick={onNavigate}
-                aria-current={active ? "page" : undefined}
-                className={cn(
-                  "group relative flex h-9 items-center gap-2.5 rounded-lg px-3 text-sm font-medium text-sidebar-foreground/75 transition-colors duration-150 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
-                  active &&
-                    "bg-white/[0.08] text-sidebar-accent-foreground shadow-[inset_0_1px_0_rgb(255_255_255/0.08)]",
-                )}
-              >
-                {active ? (
-                  <span
-                    aria-hidden="true"
-                    className="absolute top-1/2 -left-3 h-4 w-0.5 -translate-y-1/2 rounded-r-full bg-gold-400"
-                  />
-                ) : null}
-                <Icon
-                  className={cn(
-                    "size-4 transition-colors",
-                    active ? "text-sidebar-primary" : "text-sidebar-foreground/50 group-hover:text-sidebar-foreground/80",
-                  )}
-                />
-                {item.title}
-                <PendingBar />
-                {badges?.[item.href] ? (
-                  <span
-                    className="ml-auto font-mono text-xs text-gold-300 tabular-nums"
-                    title={`${badges[item.href]} new notes`}
-                  >
-                    {badges[item.href] > 99 ? "99+" : badges[item.href]}
-                  </span>
-                ) : null}
-              </Link>
-            );
-          })}
+          {section.items.map((item) => (
+            <NavLink
+              key={item.href}
+              item={item}
+              active={item.href === current}
+              badge={badges?.[item.href]}
+              onNavigate={onNavigate}
+            />
+          ))}
         </div>
       ))}
     </nav>

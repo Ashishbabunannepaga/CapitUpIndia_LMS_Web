@@ -7,6 +7,7 @@ import type { LeadTag } from "@/lib/database.types";
 import type { LeadWithAgent } from "@/lib/leads";
 import { cn } from "@/lib/utils";
 import { RowCheckbox, SelectAllCheckbox } from "./bulk-actions";
+import { AssignAgentSelect } from "./lead-detail-actions";
 import { WhatsAppIconLink } from "./lead-extras";
 import { DuplicateBadge, RenewalDate, StaleBadge, TagBadge } from "./lead-badges";
 import { leadCode } from "@/lib/codes";
@@ -101,11 +102,14 @@ export function LeadsTable({
   leads,
   showAgent,
   selectable = false,
+  agents,
 }: {
   leads: ListLead[];
   showAgent: boolean;
   /** Admins: checkboxes for bulk reassign and export (needs a LeadSelectionProvider around it). */
   selectable?: boolean;
+  /** Admins: the Agent column becomes a picker, so a lead is assigned without opening it. */
+  agents?: { id: string; full_name: string }[];
 }) {
   return (
     <div className="overflow-hidden rounded-2xl border bg-card shadow-card">
@@ -176,7 +180,19 @@ export function LeadsTable({
                 </td>
                 {showAgent ? (
                   <td className="px-4 py-3">
-                    <AgentName name={lead.agent_name} />
+                    {agents && (lead.owner_ids?.length ?? 0) <= 1 ? (
+                      <div className="w-40">
+                        <AssignAgentSelect
+                          key={lead.assigned_agent_id ?? ""}
+                          leadId={lead.id}
+                          agentId={lead.assigned_agent_id}
+                          agents={agents}
+                          label={`Agent for ${lead.client_name}`}
+                        />
+                      </div>
+                    ) : (
+                      <AgentName name={lead.agent_name} />
+                    )}
                   </td>
                 ) : null}
                 <td className="max-w-64 px-4 py-3">

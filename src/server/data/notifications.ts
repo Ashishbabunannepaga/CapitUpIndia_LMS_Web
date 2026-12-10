@@ -10,6 +10,7 @@ import { CLOSED_STATUSES } from "@/lib/domain";
 import { events, leads, notifications, profiles } from "../db/schema";
 import type { Actor } from "./actor";
 import type { DataContext } from "./context";
+import { coOwnerListSql, ownerIdsOf } from "./owners";
 import { lastActivityAt } from "./stale";
 
 // The reminder bell. Reminders are created by the per-minute cron
@@ -107,10 +108,10 @@ export async function deliverDueReminders(ctx: DataContext, at: Date = new Date(
   const [leadRows, team] = await Promise.all([
     leadIds.length
       ? ctx.db
-          .select({ ...getTableColumns(leads), last_activity_at: lastActivityAt })
+          .select({ ...getTableColumns(leads), last_activity_at: lastActivityAt, co_owner_list: coOwnerListSql() })
           .from(leads)
           .where(inArray(leads.id, leadIds))
-      : Promise.resolve([] as (typeof leads.$inferSelect & { last_activity_at: string })[]),
+      : Promise.resolve([] as (typeof leads.$inferSelect & { last_activity_at: string; co_owner_list: string | null })[]),
     ctx.db.select({ id: profiles.id, role: profiles.role, is_active: profiles.is_active, full_name: profiles.full_name }).from(profiles),
   ]);
   const active = new Map(team.filter((p) => p.is_active).map((p) => [p.id, p]));
@@ -121,15 +122,16 @@ export async function deliverDueReminders(ctx: DataContext, at: Date = new Date(
   for (const lead of leadRows) {
     if (CLOSED_STATUSES.includes(lead.status) || !lead.renewal_date) continue;
     const event = latest.get(lead.id)!;
-    const agent = event.assigned_agent_id;
-    const recipients = agent && active.has(agent) ? [agent] : admins;
+    // Every active owner (co-owners are equal), or every admin when none is.
+    const owners = ownerIdsOf(lead).filter((id) => active.has(id));
+    const recipients = owners.length > 0 ? owners : admins;
     const contact = [lead.poc_name.trim(), lead.poc_contact_number.trim() ? `(${lead.poc_contact_number.trim()})` : ""]
       .filter(Boolean)
       .join(" ");
     const body =
       `Renews ${formatDate(lead.renewal_date)}` +
       (contact ? `. Contact: ${contact}` : "") +
-      (agent === null ? ". This lead is unassigned." : "");
+      (lead.assigned_agent_id === null ? ". This lead is unassigned." : "");
     for (const user_id of recipients) {
       rows.push({
         user_id,
@@ -148,11 +150,11 @@ export async function deliverDueReminders(ctx: DataContext, at: Date = new Date(
     // milestone (the unique (event_id, user_id) index). Admins who already
     // got the reminder itself (unassigned leads) are not told twice.
     const late = escalating.get(lead.id);
-    if (late && agent && active.has(agent) && lead.last_activity_at < quietSince) {
-      const agentName = active.get(agent)?.full_name ?? "the agent";
+    if (late && owners.length > 0 && lead.last_activity_at < quietSince) {
+      const agentName = owners.map((id) => active.get(id)?.full_name ?? "the agent").join(" and ");
       const last = lead.last_activity_at ? `Last activity ${formatDateTime(lead.last_activity_at)}` : "No activity yet";
       for (const admin of admins) {
-        if (admin === agent) continue;
+        if (owners.includes(admin)) continue;
         rows.push({
           user_id: admin,
           kind: "other",

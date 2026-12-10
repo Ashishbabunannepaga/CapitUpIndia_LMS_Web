@@ -470,6 +470,45 @@ export async function reassignLeads(leadIds: number[], agentId: string | null): 
   return { ok: true, message: moved === 0 ? "Those leads already belong there." : `Reassigned ${moved} lead${moved === 1 ? "" : "s"}.` };
 }
 
+/** Sets every owner of a lead (equal co-owners; admins). */
+export async function setLeadOwners(leadId: number, ownerIds: string[]): Promise<ActionResult> {
+  return run(({ ctx, actor }) =>
+    leadData.setLeadOwners(ctx, actor, Number(leadId), Array.isArray(ownerIds) ? ownerIds.map(String) : []),
+  );
+}
+
+/** Adds one person as an owner of the selected leads (admins). */
+export async function addLeadOwner(leadIds: number[], userId: string): Promise<ActionResult> {
+  let added = 0;
+  const result = await run(async ({ ctx, actor }) => {
+    added = await leadData.addLeadOwner(ctx, actor, Array.isArray(leadIds) ? leadIds.map(Number) : [], String(userId ?? ""));
+  });
+  if (!result.ok) return result;
+  return { ok: true, message: added === 0 ? "They already own those leads." : `Added them to ${added} lead${added === 1 ? "" : "s"}.` };
+}
+
+/** Shares the selected leads evenly across the picked agents (admins). */
+export async function distributeLeads(leadIds: number[], agentIds: string[]): Promise<ActionResult> {
+  let given: Record<string, number> = {};
+  let names = new Map<string, string>();
+  const result = await run(async ({ ctx, actor }) => {
+    given = await leadData.distributeLeads(
+      ctx,
+      actor,
+      Array.isArray(leadIds) ? leadIds.map(Number) : [],
+      Array.isArray(agentIds) ? agentIds.map(String) : [],
+    );
+    names = new Map((await listTeam(ctx, actor)).map((m) => [m.id, m.full_name]));
+  });
+  if (!result.ok) return result;
+  const total = Object.values(given).reduce((sum, n) => sum + n, 0);
+  if (total === 0) return { ok: true, message: "Those leads already belong there." };
+  const split = Object.entries(given)
+    .map(([id, n]) => `${names.get(id) ?? "Agent"} ${n}`)
+    .join(", ");
+  return { ok: true, message: `Shared ${total} lead${total === 1 ? "" : "s"}: ${split}.` };
+}
+
 /** Replaces a lead's tags ("Hot", "VIP", ...). */
 export async function setLeadTags(leadId: number, tags: string[]): Promise<ActionResult> {
   return run(({ ctx, actor }) => leadData.setLeadTags(ctx, actor, leadId, Array.isArray(tags) ? tags : []));

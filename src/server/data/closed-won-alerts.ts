@@ -17,6 +17,7 @@ import {
 import { assertTech, type Actor } from "./actor";
 import { auditInsert } from "./audit";
 import type { DataContext } from "./context";
+import { ownersOfLead } from "./owners";
 import { InvalidInputError } from "./errors";
 import { clientWithProduct } from "./milestones";
 
@@ -175,12 +176,14 @@ export async function closedWonDetails(
     where: eq(leads.id, leadId),
   });
   if (!lead) return link;
-  const [agent] = lead.assigned_agent_id
-    ? await ctx.db
-        .select({ name: profiles.full_name })
-        .from(profiles)
-        .where(eq(profiles.id, lead.assigned_agent_id))
+  // Every owner of the lead (co-owners are equal), first owner first.
+  const ownerIds = await ownersOfLead(ctx, leadId);
+  const ownerRows = ownerIds.length
+    ? await ctx.db.select({ id: profiles.id, name: profiles.full_name }).from(profiles).where(inArray(profiles.id, ownerIds))
     : [];
+  const agent = ownerRows.length
+    ? { name: ownerIds.map((id) => ownerRows.find((r) => r.id === id)?.name ?? "").filter(Boolean).join(", ") }
+    : undefined;
   const [tx] = await ctx.db
     .select()
     .from(leadTransactions)

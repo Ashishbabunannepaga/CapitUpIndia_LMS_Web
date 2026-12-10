@@ -10,7 +10,8 @@ import { policyYear } from "@/lib/codes";
 import { checkPolicy, cleanPolicyReading, hasDifferences, type PolicyCheck, type PolicyReading, type PolicyValues } from "@/lib/policy-check";
 
 import { leadTransactions, leads } from "../db/schema";
-import { isAdmin, type Actor } from "./actor";
+import type { Actor } from "./actor";
+import { leadScope } from "./owners";
 import { auditInsert } from "./audit";
 import type { DataContext } from "./context";
 import { InvalidInputError } from "./errors";
@@ -36,7 +37,7 @@ const NO_UPLOAD = "That policy upload is no longer waiting to be confirmed. Uplo
 
 async function visibleLead(ctx: DataContext, actor: Actor, leadId: number): Promise<Lead> {
   const lead = await ctx.db.query.leads.findFirst({
-    where: and(eq(leads.id, leadId), isAdmin(actor) ? undefined : eq(leads.assigned_agent_id, actor.id)),
+    where: and(eq(leads.id, leadId), leadScope(actor)),
   });
   if (!lead) throw new InvalidInputError(NOT_FOUND);
   return lead;

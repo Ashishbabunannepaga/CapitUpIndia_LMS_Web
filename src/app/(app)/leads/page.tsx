@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 
 import { PageHeader } from "@/components/app-shell/page-header";
+import { RememberFilters } from "@/components/app-shell/remember-filters";
 import { LeadFiltersBar } from "@/components/leads/lead-filters-bar";
 import { LeadSelectionProvider } from "@/components/leads/bulk-actions";
 import { RollForwardBanner } from "@/components/leads/lead-closing";
@@ -74,6 +75,7 @@ export default async function LeadsPage({ searchParams }: PageProps<"/leads">) {
           </Button>
         }
       />
+      <RememberFilters screen="leads" />
       {toRoll > 0 ? <RollForwardBanner count={toRoll} /> : null}
       <LeadFiltersBar filters={filters} agents={agents} showAgentFilter={admin} canExport={admin}>
         <StatusReportForm agents={admin ? agents : undefined} business={filters.business} />
@@ -93,7 +95,7 @@ export default async function LeadsPage({ searchParams }: PageProps<"/leads">) {
         <LeadCards leads={leads} showAgent={admin} />
       ) : admin ? (
         <LeadSelectionProvider ids={leads.map((lead) => lead.id)} agents={agents.map(({ id, full_name }) => ({ id, full_name }))}>
-          <LeadsTable leads={leads} showAgent selectable />
+          <LeadsTable leads={leads} showAgent selectable agents={agents.map(({ id, full_name }) => ({ id, full_name }))} />
         </LeadSelectionProvider>
       ) : (
         <LeadsTable leads={leads} showAgent={false} />
