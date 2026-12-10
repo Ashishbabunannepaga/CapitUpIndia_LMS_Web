@@ -1265,6 +1265,61 @@ export async function reassignLeads(ctx: DataContext, actor: Actor, ids: number[
   return moved;
 }
 
+/**
+ * Shares many leads out across several active team members in turn, earliest
+ * renewal first, so each gets an even count and a fair mix of urgent ones.
+ * One batch, an audit row per lead that changes hands, one bell message per
+ * agent. Admins only. Returns how many leads each agent received (by id; a
+ * lead already theirs is not counted).
+ */
+export async function distributeLeads(
+  ctx: DataContext,
+  actor: Actor,
+  ids: number[],
+  agentIds: string[],
+): Promise<Record<string, number>> {
+  assertAdmin(actor);
+  const unique = [...new Set(ids)].filter((id) => Number.isInteger(id) && id > 0);
+  if (unique.length === 0) throw new InvalidInputError("Select at least one lead.");
+  if (unique.length > BULK_LIMIT) throw new InvalidInputError(`Share out at most ${BULK_LIMIT} leads at a time.`);
+  const agents = [...new Set(agentIds.filter((id) => typeof id === "string" && id))];
+  if (agents.length === 0) throw new InvalidInputError("Pick at least one agent to share the leads with.");
+  const activeAgents = await ctx.db
+    .select({ id: profiles.id })
+    .from(profiles)
+    .where(and(inArray(profiles.id, agents), eq(profiles.is_active, true)));
+  if (activeAgents.length !== agents.length) throw new InvalidInputError("Pick active team members only.");
+
+  const befores = await ctx.db.select().from(leads).where(inArray(leads.id, unique));
+  // Earliest renewal first (no date last), then oldest lead: the order the turns go in.
+  befores.sort(
+    (a, b) =>
+      (a.renewal_date ?? "9999-12-31").localeCompare(b.renewal_date ?? "9999-12-31") || a.id - b.id,
+  );
+  const statements: BatchItem<"sqlite">[] = [];
+  const given: Record<string, number> = Object.fromEntries(agents.map((id) => [id, 0]));
+  for (const [i, before] of befores.entries()) {
+    const agentId = agents[i % agents.length];
+    if (before.assigned_agent_id === agentId) continue;
+    statements.push(...(await leadChangeStatements(ctx, actor, before, { assigned_agent_id: agentId }, { notifyOwner: false })));
+    given[agentId]++;
+  }
+  for (const agentId of agents) {
+    const n = given[agentId];
+    if (n === 0 || agentId === actor.id) continue;
+    statements.push(
+      ctx.db.insert(notifications).values({
+        user_id: agentId,
+        kind: "other",
+        title: n === 1 ? "1 lead assigned to you" : `${n} leads assigned to you`,
+        body: `${actor.full_name} shared them out across the team. Open Leads to see them.`.slice(0, 2000),
+      }),
+    );
+  }
+  await runLeadBatch(ctx, statements);
+  return given;
+}
+
 /** What someone leaving the team still holds: their leads and their open tasks and meetings. */
 export async function countBook(ctx: DataContext, actor: Actor, userId: string): Promise<{ leads: number; tasks: number }> {
   assertAdmin(actor);

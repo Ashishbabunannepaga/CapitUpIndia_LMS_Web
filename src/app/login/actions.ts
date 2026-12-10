@@ -4,6 +4,7 @@ import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 
+import { REMEMBERED_COOKIE_NAMES } from "@/lib/remembered-filters";
 import { safeNextPath } from "@/lib/safe-redirect";
 import { applyAuthCookies, currentRequestInfo } from "@/lib/auth-cookies";
 import { getDataContext } from "@/server/data/context";
@@ -44,7 +45,10 @@ export async function signIn(_prev: LoginState, formData: FormData): Promise<Log
       return { error: "Your account is disabled. Contact your administrator.", email };
   }
 
-  applyAuthCookies(await cookies(), result.setCookies);
+  const store = await cookies();
+  applyAuthCookies(store, result.setCookies);
+  // A new sign-in starts with clean Leads and Calendar filters (the last person's may be on this browser).
+  for (const name of REMEMBERED_COOKIE_NAMES) store.delete(name);
   if (result.status === "two-factor") {
     const next = safeNextPath(parsed.data.next);
     redirect(`/login/two-factor${next === "/my-day" ? "" : `?next=${encodeURIComponent(next)}`}`);

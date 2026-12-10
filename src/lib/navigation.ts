@@ -21,6 +21,7 @@ import {
   MessageCircle,
   Inbox,
   Trophy,
+  UserPlus,
 } from "lucide-react";
 
 import type { Profile } from "@/lib/database.types";
@@ -39,11 +40,18 @@ export function accessOf(profile: Pick<Profile, "role" | "is_tech">): Access {
 
 export const ACCESS_LABEL: Record<Access, string> = { AGENT: "Agent", ADMIN: "Admin", TECH: "Tech team" };
 
+/** The admins' unassigned queue: Leads filtered to nobody's, earliest renewal first. */
+export const UNASSIGNED_LEADS_HREF = "/leads?agent=unassigned&sort=renewal_asc";
+
 export type NavItem = {
   title: string;
   href: string;
   icon: LucideIcon;
   description: string;
+  /** Only these people see the item (default: everyone who sees its section). */
+  roles?: readonly Access[];
+  /** What the number beside the item counts, for its tooltip ("new notes"). */
+  badgeLabel?: string;
 };
 
 export type NavSection = {
@@ -60,6 +68,7 @@ export const NAV_SECTIONS: NavSection[] = [
       {
         title: "My Day",
         href: "/my-day",
+        badgeLabel: "new notes",
         icon: Sun,
         description: "Renewals due, overdue follow-ups, today's tasks and your pipeline at a glance.",
       },
@@ -80,6 +89,14 @@ export const NAV_SECTIONS: NavSection[] = [
         href: "/leads",
         icon: KanbanSquare,
         description: "Your pipeline as a table, cards or Kanban, with POCs, notes and duplicate warnings.",
+      },
+      {
+        title: "Unassigned",
+        href: UNASSIGNED_LEADS_HREF,
+        icon: UserPlus,
+        description: "Leads nobody owns yet, earliest renewal first: assign them one by one or split them across agents.",
+        roles: ["TECH", "ADMIN"],
+        badgeLabel: "unassigned leads",
       },
       {
         title: "Calendar",
@@ -201,7 +218,10 @@ export const NAV_SECTIONS: NavSection[] = [
 ];
 
 export function navForRole(access: Access): NavSection[] {
-  return NAV_SECTIONS.filter((section) => section.roles.includes(access));
+  return NAV_SECTIONS.filter((section) => section.roles.includes(access)).map((section) => ({
+    ...section,
+    items: section.items.filter((item) => !item.roles || item.roles.includes(access)),
+  }));
 }
 
 /** Pages only the tech team may open. */

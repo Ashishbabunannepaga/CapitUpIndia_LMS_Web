@@ -34,10 +34,12 @@ export function AssignAgentSelect({
   leadId,
   agentId,
   agents,
+  label = "Assigned agent",
 }: {
   leadId: number;
   agentId: string | null;
   agents: { id: string; full_name: string }[];
+  label?: string;
 }) {
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -45,7 +47,7 @@ export function AssignAgentSelect({
     <div className="space-y-1">
       <NativeSelect
         size="sm"
-        aria-label="Assigned agent"
+        aria-label={label}
         defaultValue={agentId ?? ""}
         disabled={pending}
         onChange={(event) => {

@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { publicUrl } from "@/lib/app-url";
 import { currentRequestInfo } from "@/lib/auth-cookies";
+import { forgetFilterHeaders } from "@/lib/remembered-filters";
 import { resolveActor } from "@/server/data/actor";
 import { getDataContext } from "@/server/data/context";
 import { signOutSession } from "@/server/data/sessions";
@@ -27,6 +28,10 @@ async function signOut(request: NextRequest) {
     url.searchParams.set("error", "inactive");
   }
   const response = NextResponse.redirect(url, { status: 303 });
+  // Remembered Leads and Calendar filters last until sign-out.
+  for (const header of forgetFilterHeaders(request.nextUrl.protocol === "https:")) {
+    response.headers.append("set-cookie", header);
+  }
 
   const cookie = request.headers.get("cookie");
   if (cookie) {

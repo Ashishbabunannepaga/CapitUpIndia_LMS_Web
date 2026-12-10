@@ -1,9 +1,9 @@
 "use client";
 
 import { createContext, useContext, useMemo, useState, useTransition } from "react";
-import { Download, Loader2, UserCog, X } from "lucide-react";
+import { Download, Loader2, Split, UserCog, X } from "lucide-react";
 
-import { reassignLeads } from "@/app/(app)/leads/actions";
+import { distributeLeads, reassignLeads } from "@/app/(app)/leads/actions";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/native-select";
 import { safeAction } from "@/lib/safe-action";
@@ -95,6 +95,9 @@ export function RowCheckbox({ id, label }: { id: number; label: string }) {
 function BulkActionBar({ agents, onDone }: { agents: { id: string; full_name: string }[]; onDone: () => void }) {
   const { selected } = useSelection();
   const [agent, setAgent] = useState("");
+  // "Split evenly": the agents the selected leads are shared across, in turn.
+  const [splitting, setSplitting] = useState(false);
+  const [splitAgents, setSplitAgents] = useState<Set<string>>(new Set());
   const [pending, startTransition] = useTransition();
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const ids = [...selected];
@@ -145,6 +148,18 @@ function BulkActionBar({ agents, onDone }: { agents: { id: string; full_name: st
               {pending ? <Loader2 className="animate-spin" /> : <UserCog />}
               Reassign
             </Button>
+            {ids.length > 1 && agents.length > 1 ? (
+              <Button
+                type="button"
+                size="sm"
+                variant={splitting ? "secondary" : "outline"}
+                aria-expanded={splitting}
+                onClick={() => setSplitting((open) => !open)}
+              >
+                <Split />
+                Split evenly
+              </Button>
+            ) : null}
             <Button asChild size="sm" variant="outline">
               <a href={`/leads/export?ids=${ids.join(",")}`} download>
                 <Download />
@@ -156,6 +171,55 @@ function BulkActionBar({ agents, onDone }: { agents: { id: string; full_name: st
             <X />
           </Button>
         </>
+      ) : null}
+      {splitting && ids.length > 1 ? (
+        <fieldset className="w-full border-t pt-2">
+          <legend className="sr-only">Agents to share the leads with</legend>
+          <p className="mb-1.5 text-xs text-muted-foreground">
+            Share the {ids.length} selected leads in turn across these agents, earliest renewal first:
+          </p>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+            {agents.map((a) => (
+              <label key={a.id} className="flex cursor-pointer items-center gap-1.5 text-sm">
+                <input
+                  type="checkbox"
+                  checked={splitAgents.has(a.id)}
+                  onChange={(event) =>
+                    setSplitAgents((current) => {
+                      const next = new Set(current);
+                      if (event.target.checked) next.add(a.id);
+                      else next.delete(a.id);
+                      return next;
+                    })
+                  }
+                  className="size-4 accent-primary"
+                />
+                {a.full_name}
+              </label>
+            ))}
+            <Button
+              type="button"
+              size="sm"
+              disabled={splitAgents.size === 0 || pending}
+              onClick={() => {
+                setMessage(null);
+                startTransition(async () => {
+                  const result = await safeAction(() => distributeLeads(ids, [...splitAgents]));
+                  if (result.ok) {
+                    setMessage({ ok: true, text: result.message ?? "Shared." });
+                    setSplitting(false);
+                    onDone();
+                  } else setMessage({ ok: false, text: result.error });
+                });
+              }}
+            >
+              {pending ? <Loader2 className="animate-spin" /> : <Split />}
+              {splitAgents.size > 0
+                ? `Share across ${splitAgents.size} agent${splitAgents.size === 1 ? "" : "s"}`
+                : "Pick agents"}
+            </Button>
+          </div>
+        </fieldset>
       ) : null}
       {message ? (
         <p role="status" className={message.ok ? "flex w-full items-center justify-between text-xs text-success" : "w-full text-xs text-destructive"}>
