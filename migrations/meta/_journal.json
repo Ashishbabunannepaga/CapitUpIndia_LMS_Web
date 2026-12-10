@@ -211,6 +211,13 @@
       "when": 1796731370278,
       "tag": "0029_tech_team",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "6",
+      "when": 1796900000000,
+      "tag": "0030_closed_won_alerts",
+      "breakpoints": true
     }
   ]
 }

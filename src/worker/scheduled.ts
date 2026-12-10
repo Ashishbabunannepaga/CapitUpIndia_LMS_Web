@@ -153,7 +153,7 @@ export async function runScheduled(env: CloudflareEnv, at = new Date(), deps: Sc
   const whatsapp = deps.whatsapp !== undefined ? deps.whatsapp : waConfig ? taskAlertSender(waConfig) : null;
   if (whatsapp) {
     await runJob(ctx, at, { label: "WhatsApp alerts", path: "WhatsApp alerts", sleep }, async () => {
-      const sent = await sendWhatsAppAlerts(ctx, whatsapp, at);
+      const sent = await sendWhatsAppAlerts(ctx, whatsapp, at, env.BETTER_AUTH_URL?.trim());
       if (sent > 0) console.log(`Sent ${sent} WhatsApp task alert(s).`);
     });
   }
