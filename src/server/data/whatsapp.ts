@@ -18,6 +18,7 @@ import { planFacts } from "./day-plan";
 import { InvalidInputError } from "./errors";
 import { OWNER_ALERT_PREFIX } from "./owners";
 import { AWAITING_POLICY_ALERT_PREFIX } from "./awaiting-policy";
+import { DAILY_ADMIN_PATH, DAILY_DUE_PREFIX, DAILY_MISSED_PREFIX, DAILY_PATH } from "@/lib/daily-updates";
 import { PLAYBOOK_ALERT_PREFIX } from "./playbooks";
 import { SCHEDULED_REMINDER_PREFIX } from "./task-reminders";
 import {
@@ -53,7 +54,7 @@ const WINDOW_MS = 60 * 60_000;
 const SNOOZED = "snoozed";
 const SNOOZE_MS = 60 * 60_000;
 /** Bell notifications that also go to WhatsApp (by their title). */
-const ALERT_PREFIXES = [CLOSED_WON_ALERT_PREFIX, OWNER_ALERT_PREFIX, AWAITING_POLICY_ALERT_PREFIX, "Due soon:", "Due now:", "Overdue by", "Still not done:", "New task from", "Approval needed", "Renewal step:", "Repeating task:", SCHEDULED_REMINDER_PREFIX, NEED_UPDATE_PREFIX];
+const ALERT_PREFIXES = [DAILY_DUE_PREFIX, DAILY_MISSED_PREFIX, CLOSED_WON_ALERT_PREFIX, OWNER_ALERT_PREFIX, AWAITING_POLICY_ALERT_PREFIX, "Due soon:", "Due now:", "Overdue by", "Still not done:", "New task from", "Approval needed", "Renewal step:", "Repeating task:", SCHEDULED_REMINDER_PREFIX, NEED_UPDATE_PREFIX];
 /** Task chat messages ("Asha replied on: ..."), which also go to WhatsApp so the chat carries on there. */
 const CHAT_PATTERNS = ["% replied on: %", "% sent a voice note on: %"];
 /** A chat message waits this long, so someone who is in the app reads it there instead. */
@@ -143,6 +144,9 @@ export async function sendWhatsAppAlerts(ctx: DataContext, send: WhatsAppSender,
         or(
           isNotNull(notifications.task_id),
           sql`${notifications.title} like ${`${OWNER_ALERT_PREFIX}%`}`,
+          // Daily update reminders to agents and the missed list to reviewers (no lead, no task).
+          sql`${notifications.title} like ${`${DAILY_DUE_PREFIX}%`}`,
+          sql`${notifications.title} like ${`${DAILY_MISSED_PREFIX}%`}`,
           and(
             isNotNull(notifications.lead_id),
             or(
@@ -196,6 +200,9 @@ export async function sendWhatsAppAlerts(ctx: DataContext, send: WhatsAppSender,
     // A new-owner alert for one lead, and an awaiting-policy reminder, carry its link.
     const owner =
       reminder && n.lead_id !== null && (n.title.startsWith(OWNER_ALERT_PREFIX) || n.title.startsWith(AWAITING_POLICY_ALERT_PREFIX));
+    // A daily update reminder or missed list carries the page's link.
+    const daily = reminder && n.lead_id === null && (n.title.startsWith(DAILY_DUE_PREFIX) || n.title.startsWith(DAILY_MISSED_PREFIX));
+    const dailyLink = appUrl ? `${appUrl.replace(/\/$/, "")}${n.title.startsWith(DAILY_DUE_PREFIX) ? DAILY_PATH : DAILY_ADMIN_PATH}` : "";
     const result = await send({
       to: n.phone!,
       title: n.title,
@@ -203,7 +210,9 @@ export async function sendWhatsAppAlerts(ctx: DataContext, send: WhatsAppSender,
         ? await closedWonDetails(ctx, n.lead_id!, appUrl)
         : owner
           ? `${n.body}\nOpen: ${leadUrl(appUrl, n.lead_id!)}`.slice(0, 900)
-          : chat ? `${n.body} · ${SWIPE_HINT}` : n.body,
+          : daily && dailyLink
+            ? `${n.body}\nOpen: ${dailyLink}`.slice(0, 900)
+            : chat ? `${n.body} · ${SWIPE_HINT}` : n.body,
       taskId: n.task_id ?? 0,
       ...(reminder ? { buttons: [`seen:${n.id}`, `later:${n.id}`] as [string, string] } : {}),
     });

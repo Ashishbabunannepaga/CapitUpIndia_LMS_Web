@@ -22,6 +22,8 @@ import {
   Inbox,
   Trophy,
   UserPlus,
+  NotebookPen,
+  ClipboardCheck,
 } from "lucide-react";
 
 import type { Profile } from "@/lib/database.types";
@@ -71,6 +73,12 @@ export const NAV_SECTIONS: NavSection[] = [
         badgeLabel: "new notes",
         icon: Sun,
         description: "Renewals due, overdue follow-ups, today's tasks and your pipeline at a glance.",
+      },
+      {
+        title: "Daily update",
+        href: "/daily",
+        icon: NotebookPen,
+        description: "Your day in a minute: the lines the LMS already filled in, your own labels, voice typing, sent before midnight.",
       },
       {
         title: "Task Grid",
@@ -127,6 +135,12 @@ export const NAV_SECTIONS: NavSection[] = [
         href: "/admin/activity",
         icon: Activity,
         description: "Live leads tracker, every agent action, and the monthly Excel report.",
+      },
+      {
+        title: "Daily updates",
+        href: "/admin/daily-updates",
+        icon: ClipboardCheck,
+        description: "Who sent today's update, who is late or missed, everyone's lines, the month at a glance and the Excel register.",
       },
       {
         title: "Closed Won by month",

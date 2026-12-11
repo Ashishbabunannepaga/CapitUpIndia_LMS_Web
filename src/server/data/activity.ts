@@ -161,6 +161,14 @@ async function profileNames(ctx: DataContext): Promise<Map<string, string>> {
 /** The team's actions, newest first. Admins only. */
 export async function listActivity(ctx: DataContext, actor: Actor, filter: ActivityFilter = {}): Promise<ActivityItem[]> {
   assertAdmin(actor);
+  return queryActivity(ctx, filter);
+}
+
+/**
+ * The actions behind listActivity, with no access check: the caller decides
+ * whose actions may be read (the daily update desk reads only the caller's own).
+ */
+export async function queryActivity(ctx: DataContext, filter: ActivityFilter = {}): Promise<ActivityItem[]> {
   if (filter.kind !== undefined && !ACTIVITY_KINDS.includes(filter.kind)) throw new InvalidInputError("Unknown activity type.");
   const limit = Math.max(1, Math.min(MAX_LIMIT, Math.floor(filter.limit ?? 300)));
   const where = [sql`1 = 1`];
