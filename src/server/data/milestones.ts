@@ -1,7 +1,7 @@
 import "server-only";
 
 import { businessDateTimeToIso } from "@/lib/dates";
-import { isOneTimeProduct } from "@/lib/domain";
+import { EXPIRY_EVE_MILESTONE, isOneTimeProduct, milestoneLabel } from "@/lib/domain";
 
 // Renewal countdown events for a lead, as the renewal-milestones migration
 // generated them: one "DUE" event at the due time on the renewal date, and a
@@ -44,7 +44,8 @@ export function clientWithProduct(clientName: string, product: string): string {
 export function renewalEventTitle(milestone: string, clientName: string, product: string, mode: RenewalMode = "full"): string {
   const who = clientWithProduct(clientName, product);
   const due = mode === "auto" ? `Auto-renews: ${who}` : `Renewal due: ${who}`;
-  const title = milestone === "DUE" ? due : `${milestone} renewal reminder: ${who}`;
+  const title =
+    milestone === "DUE" ? due : milestone === EXPIRY_EVE_MILESTONE ? `${milestoneLabel(milestone)}: ${who}` : `${milestone} renewal reminder: ${who}`;
   return title.slice(0, 300);
 }
 

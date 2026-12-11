@@ -57,9 +57,9 @@ describe("closing a lead rolls the renewal to next year", () => {
     const rows = await systemEvents(id);
     const dueEvent = rows.find((e) => e.milestone === "DUE")!;
     expect(dueEvent.event_timestamp.slice(0, 4)).toBe(addYears(due, 1).slice(0, 4));
-    // Every milestone is ahead again: T-30 days to T-5 minutes.
+    // Every milestone is ahead again: T-30 days to the expiry-eve reminder.
     expect(rows.filter((e) => e.is_background_reminder).map((e) => e.milestone)).toEqual(
-      expect.arrayContaining(["T-30 Days", "T-10 Days", "T-24 Hours", "T-5 Minutes"]),
+      expect.arrayContaining(["T-30 Days", "T-10 Days", "T-3 Days", "T-24 Hours"]),
     );
     // Last year's due date stays on the calendar as a completed entry.
     const kept = rows.find((e) => e.milestone === `DONE ${due}`)!;

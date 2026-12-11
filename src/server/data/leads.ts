@@ -26,7 +26,7 @@ import {
   isLeadTag,
   isOneTimeProduct,
 } from "@/lib/domain";
-import { type LeadFilters, searchTerms } from "@/lib/lead-filters";
+import { type LeadFilters, searchTerms, searchWords } from "@/lib/lead-filters";
 import {
   CYCLE_CLOSING_STATUSES,
   MISSED_RENEWAL_GRACE_DAYS,
@@ -477,8 +477,24 @@ function filterConditions(actor: Actor, filters: LeadFilters, today: string): SQ
     // also match them with the punctuation removed.
     const digitsOnly = (column: AnySQLiteColumn) =>
       sql`replace(replace(replace(replace(replace(replace(${column}, ' ', ''), '-', ''), '+', ''), '(', ''), ')', ''), '.', '')`;
+    // Every word on its own, in any order: each must appear in some column,
+    // or (punctuation and spaces ignored) in the cleaned-up company name.
+    const words = searchWords(filters.q);
+    const compactName = sql`replace(${leads.client_name_normalized}, ' ', '')`;
+    const allWords =
+      words.length > 0
+        ? and(
+            ...words.map(({ raw, compact }) =>
+              or(
+                ...(raw ? columns.map((column) => sql`${column} like ${`%${escapeLike(raw)}%`} escape '\\'`) : []),
+                ...(compact ? [sql`${compactName} like ${`%${compact}%`}`] : []),
+              ),
+            ),
+          )
+        : undefined;
     conditions.push(
       or(
+        allWords,
         ...terms.flatMap((term) => {
           const pattern = `%${escapeLike(term)}%`;
           const matches = columns.map((column) => sql`${column} like ${pattern} escape '\\'`);

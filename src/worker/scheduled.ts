@@ -11,7 +11,9 @@ import {
   type SiteProbe,
 } from "@/server/data/monitoring";
 import { rollAutoRenewals, rollMissedRenewals } from "@/server/data/leads";
-import { deliverDueReminders, deliverTaskReminders } from "@/server/data/notifications";
+import { deliverDueReminders, deliverTaskReminders, escalateIgnoredReminders } from "@/server/data/notifications";
+import { nudgeAwaitingPolicy } from "@/server/data/awaiting-policy";
+import { claimDailyJob, dailyJobDue, dailyJobRuns, releaseDailyJob, type DailyJob } from "@/server/data/daily-jobs";
 import { generate } from "@/lib/ai/client";
 import { MAX_OUTPUT_TOKENS, MODEL_CHAINS } from "@/lib/ai/models";
 import { dayPlanPrompt, teamRiskPrompt } from "@/lib/ai/prompts";
@@ -84,11 +86,11 @@ export async function runJob(
   at: Date,
   job: { label: string; path: string | null; sleep: (ms: number) => Promise<void> },
   work: () => Promise<void>,
-): Promise<void> {
+): Promise<"done" | "busy" | "failed"> {
   for (let attempt = 1; ; attempt++) {
     try {
       await work();
-      return;
+      return "done";
     } catch (error) {
       if (isD1ImportBusy(error)) {
         if (attempt === 1) {
@@ -96,22 +98,54 @@ export async function runJob(
           continue;
         }
         console.warn(`${job.label} skipped: the database is busy with an import. It runs again next minute.`);
-        return;
+        return "busy";
       }
       console.error(`${job.label} failed`, { message: message(error) });
       if (job.path) await recordAppError(ctx, { source: "job", path: job.path, message: message(error) }, at);
-      return;
+      return "failed";
     }
   }
 }
 
+/** The once-a-day jobs, in business time (India). A missed run catches up later that day, up to `until`. */
+export const DAILY_JOBS = {
+  morningPlans: { name: "morning_plans", at: "09:00", until: "12:00" },
+  dailyReport: { name: "daily_report", at: "09:00" },
+  binPurge: { name: "bin_purge", at: "09:10" },
+  awaitingPolicy: { name: "awaiting_policy", at: "10:00", until: "19:00" },
+} as const satisfies Record<string, DailyJob>;
+
 /**
- * The per-minute Cron Trigger: send renewal reminders that are due (and
- * escalate ignored T-10 / T-3 ones to admins), remind people of tasks and
- * meetings, walk Task Grid tasks up their due-time ladder, push all of it to browsers; every 15
- * minutes stop LMS leads whose CapitUp app user withdrew consent; every 5
- * minutes run the health check (src/server/data/monitoring.ts); and at 09:00
- * IST send everyone their day plan and the daily monitoring report.
+ * Runs a daily job if it is due (see daily-jobs.ts). It is claimed for the
+ * day first, so overlapping minutes cannot both run it. If the database was
+ * busy with an import the claim is given back and the next minute tries
+ * again; a real failure is recorded and not retried until tomorrow, so a
+ * broken job cannot alert every minute.
+ */
+async function runDailyJob(
+  ctx: ReturnType<typeof createDataContext>,
+  at: Date,
+  runs: Map<string, string>,
+  job: DailyJob,
+  options: { label: string; path: string | null; sleep: (ms: number) => Promise<void> },
+  work: () => Promise<void>,
+): Promise<void> {
+  if (!dailyJobDue(job, at, runs.get(job.name))) return;
+  const claim = await claimDailyJob(ctx, job, at);
+  if (!claim) return;
+  const outcome = await runJob(ctx, at, options, work);
+  if (outcome === "busy") await releaseDailyJob(ctx, job, at, claim.previous);
+}
+
+/**
+ * The per-minute Cron Trigger: send renewal reminders that are due, remind
+ * people of tasks and meetings, walk Task Grid tasks up their due-time
+ * ladder, push all of it to browsers (outside quiet hours); hourly escalate
+ * T-10 / T-3 reminders still ignored after 3 days; every 15 minutes stop LMS
+ * leads whose CapitUp app user withdrew consent; every 5 minutes run the
+ * health check (src/server/data/monitoring.ts); and once a day (DAILY_JOBS,
+ * with catch-up) send day plans and the monitoring report at 09:00 IST, empty
+ * the bin and remind owners of deals awaiting their policy.
  */
 export async function runScheduled(env: CloudflareEnv, at = new Date(), deps: ScheduledDeps = {}): Promise<void> {
   const ctx = createDataContext(env.DB, env, env.CARDS);
@@ -182,11 +216,12 @@ export async function runScheduled(env: CloudflareEnv, at = new Date(), deps: Sc
     });
   }
 
-  // Daily at 03:40 UTC: leads deleted more than 90 days ago leave the bin.
-  if (at.getUTCHours() === 3 && minute === 40) {
-    await runJob(ctx, at, { label: "Bin purge", path: "Deleted leads bin", sleep }, async () => {
-      const purged = await purgeDeletedLeads(ctx, at);
-      if (purged > 0) console.log(`Emptied ${purged} lead(s) from the bin.`);
+
+  // Hourly: admins hear about T-10 / T-3 reminders still ignored 3 days later.
+  if (minute === 37) {
+    await runJob(ctx, at, { label: "Renewal escalation", path: "Renewal escalation", sleep }, async () => {
+      const escalated = await escalateIgnoredReminders(ctx, at);
+      if (escalated > 0) console.log(`Escalated ${escalated} ignored renewal reminder(s) to admins.`);
     });
   }
 
@@ -213,9 +248,13 @@ export async function runScheduled(env: CloudflareEnv, at = new Date(), deps: Sc
     }
   }
 
-  // 03:30 UTC is 09:00 in India.
-  if (at.getUTCHours() === 3 && minute === 30) {
-    await runJob(ctx, at, { label: "Morning plans", path: "Morning plans", sleep }, async () => {
+  // Once a day, in India time, catching up later that day if the minute was missed.
+  const runs = await dailyJobRuns(ctx).catch((error) => {
+    console.error("Daily job check failed", { message: message(error) });
+    return null;
+  });
+  if (runs) {
+    await runDailyJob(ctx, at, runs, DAILY_JOBS.morningPlans, { label: "Morning plans", path: "Morning plans", sleep }, async () => {
       const writer: PlanWriter =
         deps.planWriter ??
         (async (person, kind, facts, admin) => {
@@ -239,10 +278,21 @@ export async function runScheduled(env: CloudflareEnv, at = new Date(), deps: Sc
       const plans = await sendDayPlans(ctx, at, writer);
       if (plans > 0) console.log(`Sent ${plans} morning plan(s) and team report(s).`);
     });
-    try {
+
+    await runDailyJob(ctx, at, runs, DAILY_JOBS.dailyReport, { label: "Daily monitoring report", path: null, sleep }, async () => {
       await sendDailySummary(ctx, send, at);
-    } catch (error) {
-      console.error("Daily monitoring report failed", { message: message(error) });
-    }
+    });
+
+    // Leads deleted more than 90 days ago leave the bin.
+    await runDailyJob(ctx, at, runs, DAILY_JOBS.binPurge, { label: "Bin purge", path: "Deleted leads bin", sleep }, async () => {
+      const purged = await purgeDeletedLeads(ctx, at);
+      if (purged > 0) console.log(`Emptied ${purged} lead(s) from the bin.`);
+    });
+
+    // Won deals still waiting for their policy after a week remind their owners.
+    await runDailyJob(ctx, at, runs, DAILY_JOBS.awaitingPolicy, { label: "Awaiting-policy reminders", path: "Awaiting policy reminders", sleep }, async () => {
+      const nudged = await nudgeAwaitingPolicy(ctx, at);
+      if (nudged > 0) console.log(`Sent ${nudged} awaiting-policy reminder(s).`);
+    });
   }
 }

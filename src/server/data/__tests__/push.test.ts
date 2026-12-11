@@ -5,7 +5,7 @@ vi.mock("server-only", () => ({}));
 import { AccessDeniedError, InvalidInputError } from "../errors";
 import { assignLead, createLead, notifyBulkAssignment, updateLead } from "../leads";
 import { recentNotifications } from "../notifications";
-import { countPushSubscriptions, pushPendingNotifications, removePushSubscription, savePushSubscription, type PushSender } from "../push";
+import { countPushSubscriptions, inQuietHours, pushPendingNotifications, removePushSubscription, savePushSubscription, type PushSender } from "../push";
 import { testWorld } from "./helpers";
 
 // Browser push: people manage only their own browsers, every new bell
@@ -29,6 +29,9 @@ const sub = (name: string) => ({
 
 const sqlRows = async <T>(query: string, ...binds: unknown[]) =>
   (await w.d1.prepare(query).bind(...binds).all<T>()).results;
+
+// These tests run at any hour; quiet hours have their own tests below.
+const anyHour = { quietHours: false };
 
 function recordingSender(status = 201) {
   const calls: { endpoint: string; title: string; url: string }[] = [];
@@ -96,24 +99,24 @@ describe("pushing notifications", () => {
   it("pushes each new notification once, only to its owner's browsers, and forgets gone browsers", async () => {
     const at = new Date();
     // Clear the backlog from earlier tests.
-    await pushPendingNotifications(w.ctx, recordingSender().send, at);
+    await pushPendingNotifications(w.ctx, recordingSender().send, at, anyHour);
 
     await savePushSubscription(w.ctx, w.neha, sub("neha-phone"));
     const id = await createLead(w.ctx, w.admin, { client_name: "Buzz Co", assigned_agent_id: w.neha.id });
 
     const first = recordingSender();
-    expect(await pushPendingNotifications(w.ctx, first.send, new Date())).toBe(1);
+    expect(await pushPendingNotifications(w.ctx, first.send, new Date(), anyHour)).toBe(1);
     expect(first.calls).toEqual([{ endpoint: sub("neha-phone").endpoint, title: "New lead assigned: Buzz Co", url: `/leads/${id}` }]);
 
     // Already pushed: nothing more.
     const again = recordingSender();
-    expect(await pushPendingNotifications(w.ctx, again.send, new Date())).toBe(0);
+    expect(await pushPendingNotifications(w.ctx, again.send, new Date(), anyHour)).toBe(0);
     expect(again.calls).toEqual([]);
 
     // The phone unsubscribed (410): the subscription is deleted.
     await createLead(w.ctx, w.admin, { client_name: "Gone Co", assigned_agent_id: w.neha.id });
     const gone = recordingSender(410);
-    expect(await pushPendingNotifications(w.ctx, gone.send, new Date())).toBe(0);
+    expect(await pushPendingNotifications(w.ctx, gone.send, new Date(), anyHour)).toBe(0);
     expect(gone.calls).toHaveLength(1);
     expect(await countPushSubscriptions(w.ctx, w.neha)).toBe(0);
   });
@@ -125,8 +128,37 @@ describe("pushing notifications", () => {
       .run();
     await w.d1.prepare("insert into notifications (user_id, kind, title) values (?, 'other', 'Nobody listening')").bind(w.admin.id).run();
     const sender = recordingSender();
-    await pushPendingNotifications(w.ctx, sender.send, new Date());
+    await pushPendingNotifications(w.ctx, sender.send, new Date(), anyHour);
     expect(sender.calls.map((c) => c.title)).not.toContain("Old news");
     expect(await sqlRows("select id from notifications where pushed_at is null")).toEqual([]);
+  });
+});
+
+describe("quiet hours", () => {
+  it("holds pushes from 21:00 to 08:00 India time and sends them when quiet hours end", async () => {
+    await savePushSubscription(w.ctx, w.amit, sub("amit-night-phone"));
+    const insert = (title: string, createdAt: string) =>
+      w.d1.prepare("insert into notifications (user_id, kind, title, created_at) values (?, 'other', ?, ?)").bind(w.amit.id, title, createdAt).run();
+    // 22:30 IST on 10 Jan 2031.
+    await insert("Late night note", "2031-01-10T17:00:00.000Z");
+
+    // 23:00 IST and 07:59 IST: nothing buzzes, nothing is given up on.
+    const night = recordingSender();
+    expect(await pushPendingNotifications(w.ctx, night.send, new Date("2031-01-10T17:30:00.000Z"))).toBe(0);
+    expect(await pushPendingNotifications(w.ctx, night.send, new Date("2031-01-11T02:29:00.000Z"))).toBe(0);
+    expect(night.calls).toEqual([]);
+    expect(await sqlRows("select id from notifications where title = 'Late night note' and pushed_at is null")).toHaveLength(1);
+
+    // 08:05 IST: the overnight note goes out.
+    const morning = recordingSender();
+    await pushPendingNotifications(w.ctx, morning.send, new Date("2031-01-11T02:35:00.000Z"));
+    expect(morning.calls.map((c) => c.title)).toContain("Late night note");
+  });
+
+  it("knows when quiet hours are", () => {
+    expect(inQuietHours(new Date("2031-01-10T15:29:00.000Z"))).toBe(false); // 20:59 IST
+    expect(inQuietHours(new Date("2031-01-10T15:30:00.000Z"))).toBe(true); // 21:00 IST
+    expect(inQuietHours(new Date("2031-01-10T18:30:00.000Z"))).toBe(true); // 00:00 IST
+    expect(inQuietHours(new Date("2031-01-11T02:30:00.000Z"))).toBe(false); // 08:00 IST
   });
 });

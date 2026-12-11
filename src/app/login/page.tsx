@@ -13,7 +13,7 @@ const ERRORS: Record<string, string> = {
 };
 
 const POINTS = [
-  { icon: BellRing, title: "Never miss a renewal", text: "T-30 to T-5 minute reminders, sent by the server" },
+  { icon: BellRing, title: "Never miss a renewal", text: "Reminders from T-30 days to the day before expiry, sent by the server" },
   { icon: CopyCheck, title: "One owner per account", text: "Duplicate companies are caught before outreach" },
   { icon: ScanText, title: "Intake from notes and cards", text: "Notes, speech and visiting cards become leads" },
   { icon: TrendingUp, title: "Live pipeline", text: "Quotes, wins and renewals for the whole team" },

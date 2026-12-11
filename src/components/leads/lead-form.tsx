@@ -790,7 +790,7 @@ export function LeadForm({
               error={errors.renewal_date}
               hint={
                 dateRequired
-                  ? "Required for renewals and rollovers. Reminders run from T-30 days to T-5 minutes."
+                  ? "Required for renewals and rollovers. Reminders run from T-30 days to the day before the policy expires."
                   : "Optional for a new lead. Add it when you know the policy's expiry to get reminders."
               }
             >

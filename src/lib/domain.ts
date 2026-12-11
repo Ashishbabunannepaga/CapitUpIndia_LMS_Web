@@ -124,18 +124,20 @@ export const MAX_NEW_CARDS = 8;
 /** Designation used when the source does not state one explicitly. */
 export const DEFAULT_POC_DESIGNATION = "poc";
 
-/** Countdown milestones generated for every renewal date (see the renewal migration). */
-export const RENEWAL_MILESTONES = [
-  "T-30 Days",
-  "T-10 Days",
-  "T-5 Days",
-  "T-3 Days",
-  "T-24 Hours",
-  "T-10 Hours",
-  "T-1 Hour",
-  "T-30 Minutes",
-  "T-5 Minutes",
-] as const;
+/**
+ * Countdown milestones generated for every renewal date (the
+ * renewal_milestone_offsets table). The hour and minute steps were dropped in
+ * migration 0032: they fell at midnight or after the old policy had ended.
+ */
+export const RENEWAL_MILESTONES = ["T-30 Days", "T-10 Days", "T-5 Days", "T-3 Days", "T-24 Hours"] as const;
+
+/** The last countdown step, at the due time the day before the renewal date: the old policy ends that midnight. */
+export const EXPIRY_EVE_MILESTONE = "T-24 Hours";
+
+/** How a milestone reads in reminders: the expiry-eve step says what it means. */
+export function milestoneLabel(milestone: string | null | undefined): string {
+  return milestone === EXPIRY_EVE_MILESTONE ? "Policy expires tonight" : (milestone ?? "");
+}
 
 export const BUSINESS_TIMEZONE = "Asia/Kolkata";
 

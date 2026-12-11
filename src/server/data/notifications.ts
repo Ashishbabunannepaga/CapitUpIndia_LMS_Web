@@ -1,11 +1,11 @@
 import "server-only";
 
-import { and, asc, count, desc, eq, getTableColumns, gt, inArray, isNotNull, isNull, lte } from "drizzle-orm";
+import { and, asc, count, desc, eq, getTableColumns, gt, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 
 import { businessHhmm, parseHhmm, to12Hour } from "@/lib/clock";
 import { formatDate, formatDateTime } from "@/lib/dates";
-import { CLOSED_STATUSES } from "@/lib/domain";
+import { CLOSED_STATUSES, EXPIRY_EVE_MILESTONE, milestoneLabel } from "@/lib/domain";
 
 import { events, leads, notifications, profiles } from "../db/schema";
 import type { Actor } from "./actor";
@@ -61,10 +61,19 @@ export async function markNotificationsRead(ctx: DataContext, actor: Actor, id?:
  */
 export const REMINDER_BATCH = 100;
 
-/** Renewal milestones that also alert the admins when the agent has gone quiet. */
+/** Renewal milestones that also alert the admins when the agent does nothing about them. */
 export const ESCALATE_MILESTONES = ["T-10 Days", "T-3 Days"] as const;
-/** Days without any activity on the lead before a T-10 or T-3 reminder is escalated. */
+/**
+ * Days the owner has after a T-10 or T-3 reminder before admins hear about
+ * it (so at about T-7, and on the renewal day). The check is not made in the
+ * reminder's own minute: the agent first gets a chance to act on it.
+ */
 export const ESCALATE_AFTER_DAYS = 3;
+/**
+ * Reminders sent longer ago than ESCALATE_AFTER_DAYS plus this are not
+ * escalated any more (the job was down, or the reminder predates this rule).
+ */
+const ESCALATE_WINDOW_MS = 2 * 86_400_000;
 
 /**
  * Sends due renewal reminders. Marks every due background reminder as sent;
@@ -96,27 +105,18 @@ export async function deliverDueReminders(ctx: DataContext, at: Date = new Date(
     if (!seen || seen.event_timestamp <= event.event_timestamp) latest.set(event.lead_id, event);
   }
 
-  // T-10 and T-3 milestones that fell due in this run, per lead (for escalation).
-  const escalating = new Map<number, (typeof due)[number]>();
-  for (const event of due) {
-    if (event.lead_id !== null && event.milestone && (ESCALATE_MILESTONES as readonly string[]).includes(event.milestone)) {
-      escalating.set(event.lead_id, event);
-    }
-  }
-
   const leadIds = [...latest.keys()];
   const [leadRows, team] = await Promise.all([
     leadIds.length
       ? ctx.db
-          .select({ ...getTableColumns(leads), last_activity_at: lastActivityAt, co_owner_list: coOwnerListSql() })
+          .select({ ...getTableColumns(leads), co_owner_list: coOwnerListSql() })
           .from(leads)
           .where(inArray(leads.id, leadIds))
-      : Promise.resolve([] as (typeof leads.$inferSelect & { last_activity_at: string; co_owner_list: string | null })[]),
+      : Promise.resolve([] as (typeof leads.$inferSelect & { co_owner_list: string | null })[]),
     ctx.db.select({ id: profiles.id, role: profiles.role, is_active: profiles.is_active, full_name: profiles.full_name }).from(profiles),
   ]);
   const active = new Map(team.filter((p) => p.is_active).map((p) => [p.id, p]));
   const admins = [...active.values()].filter((p) => p.role === "ADMIN").map((p) => p.id);
-  const quietSince = new Date(at.getTime() - ESCALATE_AFTER_DAYS * 86_400_000).toISOString();
 
   const rows: (typeof notifications.$inferInsert)[] = [];
   for (const lead of leadRows) {
@@ -128,43 +128,21 @@ export async function deliverDueReminders(ctx: DataContext, at: Date = new Date(
     const contact = [lead.poc_name.trim(), lead.poc_contact_number.trim() ? `(${lead.poc_contact_number.trim()})` : ""]
       .filter(Boolean)
       .join(" ");
+    const eve = event.milestone === EXPIRY_EVE_MILESTONE;
     const body =
-      `Renews ${formatDate(lead.renewal_date)}` +
+      (eve ? `The current policy ends at midnight tonight. Renews ${formatDate(lead.renewal_date)}` : `Renews ${formatDate(lead.renewal_date)}`) +
       (contact ? `. Contact: ${contact}` : "") +
       (lead.assigned_agent_id === null ? ". This lead is unassigned." : "");
     for (const user_id of recipients) {
       rows.push({
         user_id,
         kind: "renewal_reminder",
-        title: `${event.milestone}: ${lead.client_name} renewal${lead.policy_product !== "Not Specified" ? ` (${lead.policy_product})` : ""}`.slice(0, 300),
+        title: `${milestoneLabel(event.milestone)}: ${lead.client_name} renewal${lead.policy_product !== "Not Specified" ? ` (${lead.policy_product})` : ""}`.slice(0, 300),
         body: body.slice(0, 2000),
         lead_id: lead.id,
         event_id: event.id,
         milestone: event.milestone,
       });
-    }
-
-    // Escalation: a T-10 or T-3 reminder went to an agent who has done
-    // nothing on the lead (no edit, status change, note, contact or task)
-    // for ESCALATE_AFTER_DAYS. Every admin hears about it, once per
-    // milestone (the unique (event_id, user_id) index). Admins who already
-    // got the reminder itself (unassigned leads) are not told twice.
-    const late = escalating.get(lead.id);
-    if (late && owners.length > 0 && lead.last_activity_at < quietSince) {
-      const agentName = owners.map((id) => active.get(id)?.full_name ?? "the agent").join(" and ");
-      const last = lead.last_activity_at ? `Last activity ${formatDateTime(lead.last_activity_at)}` : "No activity yet";
-      for (const admin of admins) {
-        if (owners.includes(admin)) continue;
-        rows.push({
-          user_id: admin,
-          kind: "other",
-          title: `No action in ${ESCALATE_AFTER_DAYS} days: ${lead.client_name} renewal (${late.milestone})`.slice(0, 300),
-          body: `${agentName} got the ${late.milestone} reminder. Renews ${formatDate(lead.renewal_date)}. ${last}. Status: ${lead.status}.`.slice(0, 2000),
-          lead_id: lead.id,
-          event_id: late.id,
-          milestone: late.milestone,
-        });
-      }
     }
   }
 
@@ -184,6 +162,77 @@ export async function deliverDueReminders(ctx: DataContext, at: Date = new Date(
     statements.push(ctx.db.insert(notifications).values(rows.slice(i, i + 10)).onConflictDoNothing());
   }
   await ctx.db.batch(statements as [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]]);
+  return rows.length;
+}
+
+/**
+ * Escalation: a T-10 or T-3 reminder went to the lead's owners
+ * ESCALATE_AFTER_DAYS ago and nothing has happened on the lead since (no
+ * edit, status change, note, contact or task). Every active admin who is not
+ * an owner is told, once per reminder (the unique (event_id, user_id) index).
+ * Unassigned leads are skipped: their reminders already went to the admins.
+ * Returns notifications created.
+ */
+export async function escalateIgnoredReminders(ctx: DataContext, at: Date = new Date(), limit = REMINDER_BATCH): Promise<number> {
+  const until = new Date(at.getTime() - ESCALATE_AFTER_DAYS * 86_400_000).toISOString();
+  const from = new Date(at.getTime() - ESCALATE_AFTER_DAYS * 86_400_000 - ESCALATE_WINDOW_MS).toISOString();
+  const sent = await ctx.db
+    .select({ id: events.id, lead_id: events.lead_id, milestone: events.milestone, reminder_sent_at: events.reminder_sent_at })
+    .from(events)
+    .where(
+      and(
+        eq(events.is_background_reminder, true),
+        inArray(events.milestone, [...ESCALATE_MILESTONES]),
+        isNotNull(events.lead_id),
+        gt(events.reminder_sent_at, from),
+        lte(events.reminder_sent_at, until),
+        sql`not exists (select 1 from ${notifications} n where n.event_id = ${events.id} and n.kind = 'other')`,
+      ),
+    )
+    .orderBy(asc(events.reminder_sent_at))
+    .limit(Math.max(limit, 1));
+  if (sent.length === 0) return 0;
+
+  const leadIds = [...new Set(sent.map((e) => e.lead_id!))];
+  const [leadRows, team] = await Promise.all([
+    ctx.db
+      .select({ ...getTableColumns(leads), last_activity_at: lastActivityAt, co_owner_list: coOwnerListSql() })
+      .from(leads)
+      .where(inArray(leads.id, leadIds)),
+    ctx.db.select({ id: profiles.id, role: profiles.role, is_active: profiles.is_active, full_name: profiles.full_name }).from(profiles),
+  ]);
+  const byId = new Map(leadRows.map((l) => [l.id, l]));
+  const active = new Map(team.filter((p) => p.is_active).map((p) => [p.id, p]));
+  const admins = [...active.values()].filter((p) => p.role === "ADMIN").map((p) => p.id);
+
+  const rows: (typeof notifications.$inferInsert)[] = [];
+  for (const event of sent) {
+    const lead = byId.get(event.lead_id!);
+    if (!lead || CLOSED_STATUSES.includes(lead.status) || !lead.renewal_date || !event.reminder_sent_at) continue;
+    const owners = ownerIdsOf(lead).filter((id) => active.has(id));
+    // Acted on since the reminder, or nobody to escalate from.
+    if (owners.length === 0 || lead.last_activity_at >= event.reminder_sent_at) continue;
+    const agentName = owners.map((id) => active.get(id)?.full_name ?? "the agent").join(" and ");
+    const last = lead.last_activity_at ? `Last activity ${formatDateTime(lead.last_activity_at)}` : "No activity yet";
+    for (const admin of admins) {
+      if (owners.includes(admin)) continue;
+      rows.push({
+        user_id: admin,
+        kind: "other",
+        title: `No action in ${ESCALATE_AFTER_DAYS} days: ${lead.client_name} renewal (${event.milestone})`.slice(0, 300),
+        body: (
+          `${agentName} got the ${event.milestone} reminder on ${formatDateTime(event.reminder_sent_at)} and nothing has been done on the lead since. ` +
+          `Renews ${formatDate(lead.renewal_date)}. ${last}. Status: ${lead.status}.`
+        ).slice(0, 2000),
+        lead_id: lead.id,
+        event_id: event.id,
+        milestone: event.milestone,
+      });
+    }
+  }
+  for (let i = 0; i < rows.length; i += 10) {
+    await ctx.db.insert(notifications).values(rows.slice(i, i + 10)).onConflictDoNothing();
+  }
   return rows.length;
 }
 

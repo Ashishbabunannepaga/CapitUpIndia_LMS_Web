@@ -4,6 +4,7 @@ import { sql, type SQL } from "drizzle-orm";
 
 import { startOfBusinessDay } from "@/lib/dates";
 import { ACTIVITY_KINDS, LEAD_STATUSES, type ActivityKind } from "@/lib/domain";
+import { searchWords } from "@/lib/lead-filters";
 
 import { leads, profiles } from "../db/schema";
 import { assertAdmin, type Actor } from "./actor";
@@ -223,8 +224,14 @@ export async function listLeadTracker(ctx: DataContext, actor: Actor, filter: Tr
     if (!(LEAD_STATUSES as readonly string[]).includes(filter.status)) throw new InvalidInputError("Unknown status.");
     where.push(sql`l.pipeline_status = ${filter.status}`);
   }
-  const q = filter.q?.trim().toLowerCase();
-  if (q) where.push(sql`instr(lower(l.client_name), ${q.slice(0, 100)}) > 0`);
+  // Every word on its own, in any order, as on the Leads page.
+  for (const { raw, compact } of searchWords((filter.q ?? "").slice(0, 100))) {
+    const matches = [
+      ...(raw ? [sql`instr(lower(l.client_name), ${raw.toLowerCase()}) > 0`] : []),
+      ...(compact ? [sql`instr(replace(l.client_name_normalized, ' ', ''), ${compact}) > 0`] : []),
+    ];
+    where.push(sql`(${sql.join(matches, sql` or `)})`);
+  }
   const limit = Math.max(1, Math.min(500, Math.floor(filter.limit ?? 150)));
 
   return ctx.db.all<TrackedLead>(sql`
