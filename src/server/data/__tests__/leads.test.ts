@@ -370,18 +370,26 @@ describe("duplicates", () => {
 });
 
 describe("renewal milestones", () => {
-  it("a renewal date creates the due event at 10:00 IST and nine reminders", async () => {
+  it("a renewal date creates the due event at 10:00 IST and five reminders, none at night or after the policy ends", async () => {
     const id = await createLead(w.ctx, w.amit, { client_name: "Renewal Co", renewal_date: "2030-03-15", policy_product: "Fire or Property" });
     const rows = await sqlRows<{ milestone: string; event_timestamp: string; is_background_reminder: number; title: string; assigned_agent_id: string }>(
       "select milestone, event_timestamp, is_background_reminder, title, assigned_agent_id from events where lead_id = ? and is_system_generated = 1 order by event_timestamp",
       id,
     );
-    expect(rows).toHaveLength(10);
+    expect(rows).toHaveLength(6);
     const due = rows.find((r) => r.milestone === "DUE")!;
     expect(due.event_timestamp).toBe("2030-03-15T04:30:00.000Z");
     expect(due.is_background_reminder).toBe(0);
     expect(due.title).toBe("Renewal due: Renewal Co (Fire or Property)");
-    expect(rows.find((r) => r.milestone === "T-5 Minutes")!.event_timestamp).toBe("2030-03-15T04:25:00.000Z");
+    // The last reminder: 10:00 IST the day before, when the old policy ends that midnight.
+    const eve = rows.find((r) => r.milestone === "T-24 Hours")!;
+    expect(eve.event_timestamp).toBe("2030-03-14T04:30:00.000Z");
+    expect(eve.title).toBe("Policy expires tonight: Renewal Co (Fire or Property)");
+    // Every reminder is in working hours (IST), never around midnight.
+    for (const r of rows.filter((x) => x.is_background_reminder)) {
+      const ist = new Date(Date.parse(r.event_timestamp) + 330 * 60_000).toISOString().slice(11, 16);
+      expect(ist >= "08:00" && ist < "21:00").toBe(true);
+    }
     expect(rows.every((r) => r.assigned_agent_id === w.amit.id)).toBe(true);
     // The calendar only shows the due event.
     const visible = await getLeadEvents(w.ctx, w.amit, id);
@@ -412,7 +420,7 @@ describe("renewal milestones", () => {
     );
     expect(new Set(rows.map((r) => r.assigned_agent_id))).toEqual(new Set([w.neha.id]));
     expect(rows.find((r) => r.milestone === "DUE")!.title).toBe("Renewal due: Handover Two (Motor)");
-    expect(rows.find((r) => r.milestone === "T-1 Hour")!.title).toBe("T-1 Hour renewal reminder: Handover Two (Motor)");
+    expect(rows.find((r) => r.milestone === "T-3 Days")!.title).toBe("T-3 Days renewal reminder: Handover Two (Motor)");
     // The previous owner no longer sees them.
     expect(await listEvents(w.ctx, w.amit, { from: "2030-04-01T00:00:00Z", to: "2030-06-01T00:00:00Z" })).toEqual([]);
   });
@@ -420,7 +428,7 @@ describe("renewal milestones", () => {
   it("a maximum-length client name still gets every reminder, titles cut to 300", async () => {
     const id = await createLead(w.ctx, w.amit, { client_name: "N".repeat(300), renewal_date: "2030-07-01" });
     const rows = await sqlRows<{ title: string }>("select title from events where lead_id = ?", id);
-    expect(rows).toHaveLength(10);
+    expect(rows).toHaveLength(6);
     expect(rows.every((r) => r.title.length <= 300)).toBe(true);
   });
 });
@@ -643,11 +651,12 @@ describe("renewal reminders", () => {
     // Asha assigning the lead also told Amit; this test is about the renewal reminders.
     const remind = amitBell.items.filter((n) => n.lead_id === assigned && n.kind === "renewal_reminder");
     expect(remind).toHaveLength(1);
-    expect(remind[0].title).toBe("T-5 Minutes: Remind Co renewal (Health)");
+    expect(remind[0].title).toBe("Policy expires tonight: Remind Co renewal (Health)");
+    expect(remind[0].body).toContain("The current policy ends at midnight tonight.");
     expect(remind[0].body).toContain("Contact: Sunil (9845011111)");
     expect(amitBell.items.some((n) => n.lead_id === closed && n.kind === "renewal_reminder")).toBe(false);
     // An unknown product is left out of the title.
-    expect(amitBell.items.find((n) => n.lead_id === won && n.kind === "renewal_reminder")?.title).toBe("T-5 Minutes: Won Renewal Co renewal");
+    expect(amitBell.items.find((n) => n.lead_id === won && n.kind === "renewal_reminder")?.title).toBe("Policy expires tonight: Won Renewal Co renewal");
 
     const adminBell = await recentNotifications(w.ctx, w.admin);
     const orphan = adminBell.items.filter((n) => n.lead_id === unassigned && n.kind === "renewal_reminder");

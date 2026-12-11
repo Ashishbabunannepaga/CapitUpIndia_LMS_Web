@@ -17,6 +17,7 @@ import type { DataContext } from "./context";
 import { planFacts } from "./day-plan";
 import { InvalidInputError } from "./errors";
 import { OWNER_ALERT_PREFIX } from "./owners";
+import { AWAITING_POLICY_ALERT_PREFIX } from "./awaiting-policy";
 import { PLAYBOOK_ALERT_PREFIX } from "./playbooks";
 import { SCHEDULED_REMINDER_PREFIX } from "./task-reminders";
 import {
@@ -52,7 +53,7 @@ const WINDOW_MS = 60 * 60_000;
 const SNOOZED = "snoozed";
 const SNOOZE_MS = 60 * 60_000;
 /** Bell notifications that also go to WhatsApp (by their title). */
-const ALERT_PREFIXES = [CLOSED_WON_ALERT_PREFIX, OWNER_ALERT_PREFIX, "Due soon:", "Due now:", "Overdue by", "Still not done:", "New task from", "Approval needed", "Renewal step:", "Repeating task:", SCHEDULED_REMINDER_PREFIX, NEED_UPDATE_PREFIX];
+const ALERT_PREFIXES = [CLOSED_WON_ALERT_PREFIX, OWNER_ALERT_PREFIX, AWAITING_POLICY_ALERT_PREFIX, "Due soon:", "Due now:", "Overdue by", "Still not done:", "New task from", "Approval needed", "Renewal step:", "Repeating task:", SCHEDULED_REMINDER_PREFIX, NEED_UPDATE_PREFIX];
 /** Task chat messages ("Asha replied on: ..."), which also go to WhatsApp so the chat carries on there. */
 const CHAT_PATTERNS = ["% replied on: %", "% sent a voice note on: %"];
 /** A chat message waits this long, so someone who is in the app reads it there instead. */
@@ -138,13 +139,17 @@ export async function sendWhatsAppAlerts(ctx: DataContext, send: WhatsAppSender,
           and(eq(notifications.whatsapp_msg_id, SNOOZED), lte(notifications.whatsapp_at, stamp)),
         ),
         // Task alerts, and lead alerts with no task behind them: renewal playbook reminders, Closed Won
-        // alerts and new-owner alerts (a bulk one has no lead).
+        // alerts, awaiting-policy reminders and new-owner alerts (a bulk one has no lead).
         or(
           isNotNull(notifications.task_id),
           sql`${notifications.title} like ${`${OWNER_ALERT_PREFIX}%`}`,
           and(
             isNotNull(notifications.lead_id),
-            or(sql`${notifications.title} like ${`${PLAYBOOK_ALERT_PREFIX}%`}`, sql`${notifications.title} like ${`${CLOSED_WON_ALERT_PREFIX}%`}`),
+            or(
+              sql`${notifications.title} like ${`${PLAYBOOK_ALERT_PREFIX}%`}`,
+              sql`${notifications.title} like ${`${CLOSED_WON_ALERT_PREFIX}%`}`,
+              sql`${notifications.title} like ${`${AWAITING_POLICY_ALERT_PREFIX}%`}`,
+            ),
           ),
         ),
         eq(profiles.whatsapp_on, true),
@@ -188,8 +193,9 @@ export async function sendWhatsAppAlerts(ctx: DataContext, send: WhatsAppSender,
     const chat = !reminder && (n.title.startsWith(NEED_UPDATE_PREFIX) || / (replied|sent a voice note) on: /.test(n.title));
     // A Closed Won alert carries the lead's details as they are now, and its link.
     const won = reminder && n.lead_id !== null && n.title.startsWith(CLOSED_WON_ALERT_PREFIX);
-    // A new-owner alert for one lead carries its link.
-    const owner = reminder && n.lead_id !== null && n.title.startsWith(OWNER_ALERT_PREFIX);
+    // A new-owner alert for one lead, and an awaiting-policy reminder, carry its link.
+    const owner =
+      reminder && n.lead_id !== null && (n.title.startsWith(OWNER_ALERT_PREFIX) || n.title.startsWith(AWAITING_POLICY_ALERT_PREFIX));
     const result = await send({
       to: n.phone!,
       title: n.title,

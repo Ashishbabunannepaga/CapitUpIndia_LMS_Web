@@ -37,7 +37,7 @@ const insertLead = (name: string, normalized: string) =>
     .first<{ id: number }>();
 
 describe("seed data", () => {
-  it("has the nine renewal milestones in order", async () => {
+  it("has the five renewal milestones in order (no night-time or after-expiry steps)", async () => {
     const { results } = await db.prepare("select milestone from renewal_milestone_offsets order by sort_order").all<{ milestone: string }>();
     expect(results.map((r) => r.milestone)).toEqual([
       "T-30 Days",
@@ -45,10 +45,6 @@ describe("seed data", () => {
       "T-5 Days",
       "T-3 Days",
       "T-24 Hours",
-      "T-10 Hours",
-      "T-1 Hour",
-      "T-30 Minutes",
-      "T-5 Minutes",
     ]);
   });
 

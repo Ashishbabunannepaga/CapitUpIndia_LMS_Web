@@ -4,11 +4,12 @@ vi.mock("server-only", () => ({}));
 
 import { createTask, snoozeTask, updateTask } from "../events";
 import { addLeadNote, createLead } from "../leads";
-import { deliverDueReminders, deliverTaskReminders, recentNotifications } from "../notifications";
+import { deliverDueReminders, deliverTaskReminders, escalateIgnoredReminders, recentNotifications } from "../notifications";
 import { testWorld } from "./helpers";
 
-// R5 and R6 (enterprise audit): tasks and meetings remind their owner, and an
-// ignored T-10 / T-3 renewal reminder is escalated to the admins.
+// R5 and R6 (enterprise audit): tasks and meetings remind their owner, and a
+// T-10 / T-3 renewal reminder still ignored 3 days later is escalated to the
+// admins (A4, 2026-12-10 review: no longer in the reminder's own minute).
 
 let w: Awaited<ReturnType<typeof testWorld>>;
 const sqlRows = async <T>(query: string, ...binds: unknown[]) => (await w.d1.prepare(query).bind(...binds).all<T>()).results;
@@ -88,42 +89,59 @@ describe("task and meeting reminders", () => {
 });
 
 describe("renewal escalation to admins", () => {
+  const DAY = 86_400_000;
   async function leadWithQuietAgent(name: string, renewal: string) {
     const id = await createLead(w.ctx, w.admin, { client_name: name, renewal_date: renewal, assigned_agent_id: w.amit.id });
     // Last touched long ago.
     await w.d1.prepare("update leads set updated_at = '2030-01-01T00:00:00.000Z' where id = ?").bind(id).run();
     const [t10] = await sqlRows<{ event_timestamp: string }>("select event_timestamp from events where lead_id = ? and milestone = 'T-10 Days'", id);
-    return { id, t10: new Date(Date.parse(t10.event_timestamp) + 30_000) };
+    const sentAt = new Date(Date.parse(t10.event_timestamp) + 30_000);
+    // The agent gets the T-10 reminder.
+    await deliverDueReminders(w.ctx, sentAt);
+    return { id, t10: sentAt };
   }
+  const escalations = async (id: number) => (await bellFor(w.admin)).filter((n) => n.lead_id === id && n.title.startsWith("No action"));
 
-  it("tells every admin when a T-10 reminder fires on a lead with no activity for 3 days", async () => {
+  it("waits 3 days after the agent's T-10 reminder, then tells every admin if nothing happened", async () => {
     const { id, t10 } = await leadWithQuietAgent("Quiet Agent Co", "2031-08-20");
-    await deliverDueReminders(w.ctx, t10);
-    const adminBell = (await bellFor(w.admin)).filter((n) => n.lead_id === id);
+    // Not in the reminder's own minute, nor a day later.
+    expect(await escalateIgnoredReminders(w.ctx, t10)).toBe(0);
+    await escalateIgnoredReminders(w.ctx, new Date(t10.getTime() + DAY));
+    expect(await escalations(id)).toEqual([]);
+    // The agent still got the reminder itself.
+    expect((await bellFor(w.amit)).some((n) => n.lead_id === id && n.kind === "renewal_reminder")).toBe(true);
+
+    await escalateIgnoredReminders(w.ctx, new Date(t10.getTime() + 3 * DAY + 60_000));
+    const adminBell = await escalations(id);
     expect(adminBell).toHaveLength(1);
     expect(adminBell[0].title).toBe("No action in 3 days: Quiet Agent Co renewal (T-10 Days)");
     expect(adminBell[0].body).toContain("Amit Agent got the T-10 Days reminder");
-    // The agent still gets the reminder itself.
-    expect((await bellFor(w.amit)).some((n) => n.lead_id === id && n.kind === "renewal_reminder")).toBe(true);
+    expect(adminBell[0].body).toContain("nothing has been done on the lead since");
     // Running again does not repeat it.
-    await deliverDueReminders(w.ctx, t10);
-    expect((await bellFor(w.admin)).filter((n) => n.lead_id === id)).toHaveLength(1);
+    await escalateIgnoredReminders(w.ctx, new Date(t10.getTime() + 3 * DAY + 3_600_000));
+    expect(await escalations(id)).toHaveLength(1);
   });
 
-  it("does not escalate when the agent worked the lead in the last 3 days", async () => {
+  it("does not escalate when the agent acted on the reminder", async () => {
     const { id, t10 } = await leadWithQuietAgent("Busy Agent Co", "2031-08-21");
-    // A note two days before the reminder.
+    // A note a day after the reminder.
     const note = await addLeadNote(w.ctx, w.amit, id, "Spoke to HR, quote next week");
-    await w.d1.prepare("update lead_notes set created_at = ? where id = ?").bind(new Date(t10.getTime() - 2 * 86_400_000).toISOString(), note.id).run();
-    await deliverDueReminders(w.ctx, t10);
-    expect((await bellFor(w.admin)).some((n) => n.lead_id === id && n.title.startsWith("No action"))).toBe(false);
+    await w.d1.prepare("update lead_notes set created_at = ? where id = ?").bind(new Date(t10.getTime() + DAY).toISOString(), note.id).run();
+    await escalateIgnoredReminders(w.ctx, new Date(t10.getTime() + 3 * DAY + 60_000));
+    expect(await escalations(id)).toEqual([]);
   });
 
-  it("does not escalate earlier milestones such as T-30", async () => {
+  it("does not escalate earlier milestones such as T-30, nor reminders from long ago", async () => {
     const id = await createLead(w.ctx, w.admin, { client_name: "Early Days Co", renewal_date: "2031-09-30", assigned_agent_id: w.amit.id });
     await w.d1.prepare("update leads set updated_at = '2030-01-01T00:00:00.000Z' where id = ?").bind(id).run();
     const [t30] = await sqlRows<{ event_timestamp: string }>("select event_timestamp from events where lead_id = ? and milestone = 'T-30 Days'", id);
-    await deliverDueReminders(w.ctx, new Date(Date.parse(t30.event_timestamp) + 30_000));
+    const sent = new Date(Date.parse(t30.event_timestamp) + 30_000);
+    await deliverDueReminders(w.ctx, sent);
+    await escalateIgnoredReminders(w.ctx, new Date(sent.getTime() + 3 * DAY + 60_000));
     expect((await bellFor(w.admin)).some((n) => n.lead_id === id)).toBe(false);
+
+    const old = await leadWithQuietAgent("Long Ago Co", "2031-10-20");
+    await escalateIgnoredReminders(w.ctx, new Date(old.t10.getTime() + 6 * DAY));
+    expect(await escalations(old.id)).toEqual([]);
   });
 });

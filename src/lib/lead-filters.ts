@@ -131,6 +131,36 @@ export function leadsHref(filters: Partial<LeadFilters>): string {
   return query ? `/leads?${query}` : "/leads";
 }
 
+/** Most words of a search that are each matched (the rest are ignored). */
+export const MAX_SEARCH_WORDS = 6;
+
+/**
+ * The words of a search, each matched on its own (all must appear, in any
+ * order), so "Renee India" finds "Renee Systems India Pvt Ltd". `raw` is
+ * the word as typed without outer punctuation, matched against every
+ * searched column; `compact` is the word lowercased with everything but
+ * letters and digits removed, matched against the company name with the
+ * same clean-up (and its spaces removed), so "Dr. Reddy's", "Reddys" and
+ * "(India)" find "Dr. Reddy's Laboratories" and "ABC (India) Pvt Ltd".
+ * Characters that are LIKE wildcards are dropped from `raw`.
+ */
+export function searchWords(q: string): { raw: string; compact: string }[] {
+  const seen = new Set<string>();
+  const words: { raw: string; compact: string }[] = [];
+  for (const piece of q.split(/\s+/)) {
+    const raw = piece.replace(/[%*\\"]/g, "").replace(/^[^\p{L}\p{N}@+]+|[^\p{L}\p{N}]+$/gu, "");
+    // "&" on its own says nothing; inside a name it is "and", as in normalizeCompanyName.
+    if (!/[\p{L}\p{N}]/u.test(piece)) continue;
+    const compact = piece.toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, "");
+    const key = compact || raw.toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    words.push({ raw, compact });
+    if (words.length === MAX_SEARCH_WORDS) break;
+  }
+  return words;
+}
+
 /**
  * Search terms for the leads list, safe to put inside a PostgREST or()
  * filter: characters with meaning there are stripped. A phone-like query

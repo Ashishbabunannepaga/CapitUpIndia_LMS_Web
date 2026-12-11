@@ -1,5 +1,7 @@
 import "server-only";
 
+import { businessHhmm } from "@/lib/clock";
+import { addDays, businessDateOf, businessDateTimeToIso } from "@/lib/dates";
 import { notificationHref } from "@/lib/notification-href";
 
 import { and, asc, eq, gte, inArray, isNull, lt } from "drizzle-orm";
@@ -85,13 +87,47 @@ export const PUSH_BATCH = 50;
 const PUSH_WINDOW_MS = 60 * 60_000;
 
 /**
+ * Quiet hours in business time (India): no phone buzzes from 21:00 to 08:00.
+ * Notifications still land in the bell straight away; their push waits for
+ * the morning.
+ */
+export const QUIET_HOURS = { start: "21:00", end: "08:00" } as const;
+
+/** True during quiet hours. */
+export function inQuietHours(at: Date): boolean {
+  const hhmm = businessHhmm(at.toISOString());
+  return hhmm >= QUIET_HOURS.start || hhmm < QUIET_HOURS.end;
+}
+
+/**
+ * Oldest notification still worth pushing: an hour back, except in the hour
+ * after quiet hours end, when everything held overnight goes out too.
+ */
+function pushWindowStart(at: Date): string {
+  const usual = new Date(at.getTime() - PUSH_WINDOW_MS).toISOString();
+  const today = businessDateOf(at);
+  const quietEnded = businessDateTimeToIso(today, QUIET_HOURS.end);
+  if (at.getTime() - Date.parse(quietEnded) > PUSH_WINDOW_MS) return usual;
+  const quietStarted = businessDateTimeToIso(addDays(today, -1), QUIET_HOURS.start);
+  return quietStarted < usual ? quietStarted : usual;
+}
+
+/**
  * Pushes bell notifications that have not been pushed yet to their owners'
  * browsers, then marks them pushed (also when the person has no browser
  * subscribed). Subscriptions the push service says are gone are deleted.
- * Returns how many messages went out.
+ * Nothing is pushed during quiet hours; what came in overnight goes out
+ * when they end. Returns how many messages went out.
  */
-export async function pushPendingNotifications(ctx: DataContext, send: PushSender, at: Date = new Date()): Promise<number> {
-  const since = new Date(at.getTime() - PUSH_WINDOW_MS).toISOString();
+export async function pushPendingNotifications(
+  ctx: DataContext,
+  send: PushSender,
+  at: Date = new Date(),
+  options: { quietHours?: boolean } = {},
+): Promise<number> {
+  const quiet = options.quietHours ?? true;
+  if (quiet && inQuietHours(at)) return 0;
+  const since = quiet ? pushWindowStart(at) : new Date(at.getTime() - PUSH_WINDOW_MS).toISOString();
   const stamp = at.toISOString();
 
   // Too old to push: mark them so they are not looked at again.

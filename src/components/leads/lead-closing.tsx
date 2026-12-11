@@ -79,7 +79,7 @@ export function VerifyRenewalDialog({
               />
               <p className="text-xs text-muted-foreground">
                 {currentDate ? `This year's date was ${formatDate(currentDate)}. ` : null}
-                The countdown reminders (T-30 days to T-5 minutes) are rebuilt for this date, and it shows on that month&apos;s
+                The countdown reminders (T-30 days to the day before expiry) are rebuilt for this date, and it shows on that month&apos;s
                 calendar instead of as overdue.
               </p>
             </div>
