@@ -676,7 +676,9 @@ describe("renewal reminders", () => {
   });
 
   it("a deactivated agent's reminders go to the admins", async () => {
-    const date = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+    // Two days out, so the "Policy expires tonight" step (the day before)
+    // is still ahead and gets scheduled; a renewal tomorrow has none left.
+    const date = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
     const id = await createLead(w.ctx, w.admin, { client_name: "Away Co", renewal_date: date, assigned_agent_id: w.neha.id });
     await deactivateUser(w.ctx, w.admin, w.neha.id, "skip");
     try {
