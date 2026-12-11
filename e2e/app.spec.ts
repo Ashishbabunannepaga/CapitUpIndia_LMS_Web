@@ -117,7 +117,8 @@ test("an agent creates a lead, writes a note and moves its status", async ({ pag
     "select count(*) as n from events where is_system_generated = 1 and lead_id = ?",
     lead!.id,
   );
-  expect(milestones?.n).toBe(10);
+  // The due date and its five reminders (T-30 Days to the expiry-eve one).
+  expect(milestones?.n).toBe(6);
 });
 
 test("a failed save shows a message instead of crashing the page", async ({ page }) => {
