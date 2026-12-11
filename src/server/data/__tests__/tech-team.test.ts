@@ -45,12 +45,13 @@ describe("tech team access", () => {
     expect(accessOf(world.amit)).toBe("AGENT");
   });
 
-  it("shows the boss only Team activity, Closed Won by month, Audit log, Analytics and Team under Admin", () => {
+  it("shows the boss only Team activity, Daily updates, Closed Won by month, Audit log, Analytics and Team under Admin", () => {
     const admin = navForRole("ADMIN");
     expect(admin.map((s) => s.title)).toEqual(["Workspace", "Admin"]);
-    expect(admin[1].items.map((i) => i.href)).toEqual(["/admin/activity", "/admin/closed-won", "/admin/audit", "/admin/analytics", "/admin/team"]);
+    const boss = ["/admin/activity", "/admin/daily-updates", "/admin/closed-won", "/admin/audit", "/admin/analytics", "/admin/team"];
+    expect(admin[1].items.map((i) => i.href)).toEqual(boss);
     const tech = navForRole("TECH").flatMap((s) => s.items.map((i) => i.href));
-    for (const href of [...TECH_PAGES, "/admin/activity", "/admin/closed-won", "/admin/audit", "/admin/analytics", "/admin/team"]) {
+    for (const href of [...TECH_PAGES, ...boss]) {
       expect(tech).toContain(href);
     }
     expect(TECH_PAGES).toHaveLength(9);

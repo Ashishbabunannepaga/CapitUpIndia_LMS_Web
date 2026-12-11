@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { blob, check, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex, type AnySQLiteColumn } from "drizzle-orm/sqlite-core";
+import { ITEM_SOURCES, LABEL_COLORS, LABEL_NAME_MAX, ITEM_CLIENT_MAX, ITEM_NOTE_MAX, MOODS, SUMMARY_MAX, UPDATE_STATUSES, WORK_STAGES } from "../../lib/daily-update-vocab";
 
 // D1 (SQLite) schema. Ported from the old Supabase migrations (see git history
 // before the Cloudflare move); their comments explained the business rules. Differences from Postgres:
@@ -1165,4 +1166,98 @@ export const whatsappLeadDrafts = sqliteTable(
     created_at: createdAt(),
   },
   (t) => [index("whatsapp_lead_drafts_user_idx").on(t.user_id, t.created_at)],
+);
+
+/**
+ * Daily update desk labels (migration 0033). A label with no owner is a team
+ * label (made by an admin); otherwise it belongs to the agent who made it and
+ * only they see it. `stage` maps it to a work-cycle stage of the old Excel
+ * register, so reports still add up whatever an agent calls it.
+ */
+export const dailyLabels = sqliteTable(
+  "daily_labels",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    owner_id: text("owner_id").references(() => profiles.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    stage: text("stage", { enum: WORK_STAGES }),
+    color: text("color", { enum: LABEL_COLORS }).notNull().default("slate"),
+    /** Hidden labels stay on old items but are not offered any more. */
+    hidden: integer("hidden", { mode: "boolean" }).notNull().default(false),
+    created_at: createdAt(),
+  },
+  (t) => [
+    index("daily_labels_owner_idx").on(t.owner_id),
+    check("daily_labels_name_len", sql`length(${t.name}) between 1 and ${sql.raw(String(LABEL_NAME_MAX))}`),
+    check("daily_labels_stage", sql`${t.stage} is null or ${t.stage} in (${inList(WORK_STAGES)})`),
+    check("daily_labels_color", sql`${t.color} in (${inList(LABEL_COLORS)})`),
+  ],
+);
+
+/**
+ * One person's update for one India date (migration 0033). Private: the
+ * person and the reviewers (src/server/data/daily-updates.ts) only.
+ */
+export const dailyUpdates = sqliteTable(
+  "daily_updates",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    user_id: text("user_id")
+      .notNull()
+      .references(() => profiles.id, { onDelete: "cascade" }),
+    /** The India date the update is for (YYYY-MM-DD). */
+    date: text("date").notNull(),
+    status: text("status", { enum: UPDATE_STATUSES }).notNull().default("draft"),
+    /** First time it was sent. Later edits keep it. */
+    submitted_at: text("submitted_at"),
+    /** Sent after midnight at the end of its day. */
+    late: integer("late", { mode: "boolean" }).notNull().default(false),
+    summary: text("summary").notNull().default(""),
+    mood: text("mood", { enum: MOODS }),
+    /** Who marked the day as leave, when it was not the person. */
+    leave_by: text("leave_by").references(() => profiles.id, { onDelete: "set null" }),
+    created_at: createdAt(),
+    updated_at: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("daily_updates_user_date_key").on(t.user_id, t.date),
+    index("daily_updates_date_idx").on(t.date),
+    check("daily_updates_status", sql`${t.status} in (${inList(UPDATE_STATUSES)})`),
+    check("daily_updates_mood", sql`${t.mood} is null or ${t.mood} in (${inList(MOODS)})`),
+    check("daily_updates_summary_len", sql`length(${t.summary}) <= ${sql.raw(String(SUMMARY_MAX))}`),
+  ],
+);
+
+/** The labelled lines of a daily update (migration 0033). */
+export const dailyUpdateItems = sqliteTable(
+  "daily_update_items",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    update_id: integer("update_id")
+      .notNull()
+      .references(() => dailyUpdates.id, { onDelete: "cascade" }),
+    label_id: integer("label_id").references(() => dailyLabels.id, { onDelete: "set null" }),
+    /** The label's name and stage when the line was written, so renames and deletes keep history. */
+    label: text("label").notNull(),
+    stage: text("stage", { enum: WORK_STAGES }),
+    lead_id: integer("lead_id").references(() => leads.id, { onDelete: "set null" }),
+    client: text("client").notNull().default(""),
+    /** Rupees, when the line has an amount (premium, payment). */
+    amount: real("amount"),
+    note: text("note").notNull().default(""),
+    source: text("source", { enum: ITEM_SOURCES }).notNull().default("typed"),
+    /** For a line taken from the LMS's own record of the day ("status_changed:42"), so it is offered once. */
+    auto_key: text("auto_key"),
+    created_at: createdAt(),
+  },
+  (t) => [
+    index("daily_update_items_update_idx").on(t.update_id),
+    uniqueIndex("daily_update_items_auto_key").on(t.update_id, t.auto_key),
+    check("daily_update_items_source", sql`${t.source} in (${inList(ITEM_SOURCES)})`),
+    check("daily_update_items_stage", sql`${t.stage} is null or ${t.stage} in (${inList(WORK_STAGES)})`),
+    check("daily_update_items_amount", sql`${t.amount} is null or ${t.amount} >= 0`),
+    check("daily_update_items_label_len", sql`length(${t.label}) between 1 and ${sql.raw(String(LABEL_NAME_MAX))}`),
+    check("daily_update_items_note_len", sql`length(${t.note}) <= ${sql.raw(String(ITEM_NOTE_MAX))}`),
+    check("daily_update_items_client_len", sql`length(${t.client}) <= ${sql.raw(String(ITEM_CLIENT_MAX))}`),
+  ],
 );

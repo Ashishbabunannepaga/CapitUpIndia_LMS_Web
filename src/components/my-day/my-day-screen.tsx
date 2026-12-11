@@ -16,6 +16,7 @@ import {
   UserCheck,
   Users,
   UserX,
+  NotebookPen,
 } from "lucide-react";
 
 import { Donut, ProgressRing, StatCard } from "@/components/analytics/charts";
@@ -46,6 +47,7 @@ import { pipelineAnalytics, type AgentPipeline } from "@/server/data/analytics";
 import type { Actor } from "@/server/data/actor";
 import type { DataContext } from "@/server/data/context";
 import { countClosedWonInMonth, currentMonth } from "@/server/data/closed-won-report";
+import { myDailyNudge, type DailyNudge } from "@/server/data/daily-updates";
 import { myDay, type TaskWithLead } from "@/server/data/my-day";
 import { myOpenTasks, pinnedTasks } from "@/server/data/work-tasks";
 import { PinnedTasks, type PinnedItem } from "@/components/work-tasks/pinned-tasks";
@@ -390,13 +392,15 @@ export async function MyDayScreen({ ctx, profile, readOnly = false }: { ctx: Dat
   // agent's numbers cover their own leads, an admin's the whole team.
   // Pinned tasks are the viewer's own; "view as agent" leaves them out.
   // Admins (and the tech team) also get this month's Closed Won count, which opens the month's list.
-  const [day, team, pipeline, pinned, ownTasks, closedWonThisMonth] = await Promise.all([
+  const [day, team, pipeline, pinned, ownTasks, closedWonThisMonth, dailyNudge] = await Promise.all([
     myDay(ctx, profile),
     getTeam(),
     pipelineAnalytics(ctx, profile),
     readOnly ? Promise.resolve([]) : pinnedTasks(ctx, profile),
     myOpenTasks(ctx, profile),
     admin && !readOnly ? countClosedWonInMonth(ctx, profile, currentMonth(today)) : Promise.resolve(null),
+    // Agents' own daily update, as a banner under the hero.
+    !admin && !readOnly ? myDailyNudge(ctx, profile) : Promise.resolve(null),
   ]);
   // Admins' renewal lists cover the whole team, so their list is their own tasks and approvals.
   const nextActions = rankNextActions({
@@ -561,6 +565,8 @@ export async function MyDayScreen({ ctx, profile, readOnly = false }: { ctx: Dat
           </div>
         </div>
       </section>
+
+      {dailyNudge && dailyNudge.working ? <DailyUpdateBanner nudge={dailyNudge} /> : null}
 
       <NextActions items={nextActions} />
 
@@ -900,5 +906,32 @@ export async function MyDayScreen({ ctx, profile, readOnly = false }: { ctx: Dat
         </aside>
       </div>
     </>
+  );
+}
+
+/** An agent's daily update status on My Day: a nudge until it's sent, then a quiet tick. */
+function DailyUpdateBanner({ nudge }: { nudge: DailyNudge }) {
+  const sent = nudge.state === "submitted" || nudge.state === "late";
+  if (nudge.state === "leave") return null;
+  return (
+    <Link
+      href="/daily"
+      className={cn(
+        "mb-6 flex items-center gap-3 rounded-xl border px-4 py-3 text-sm transition-colors",
+        sent
+          ? "border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-100"
+          : "border-primary/30 bg-primary/5 hover:bg-primary/10",
+      )}
+    >
+      <NotebookPen className="size-4 shrink-0" />
+      <span className="min-w-0 flex-1">
+        {sent
+          ? "Today's daily update is sent. Nice work."
+          : `Daily update: ${nudge.lines ? `${nudge.lines} line${nudge.lines === 1 ? "" : "s"} ready` : "not started"}, due by midnight.`}
+      </span>
+      <span className="flex items-center gap-1 font-medium">
+        {sent ? "View" : "Open"} <ArrowRight className="size-4" />
+      </span>
+    </Link>
   );
 }

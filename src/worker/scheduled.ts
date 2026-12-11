@@ -13,6 +13,7 @@ import {
 import { rollAutoRenewals, rollMissedRenewals } from "@/server/data/leads";
 import { deliverDueReminders, deliverTaskReminders, escalateIgnoredReminders } from "@/server/data/notifications";
 import { nudgeAwaitingPolicy } from "@/server/data/awaiting-policy";
+import { remindDailyUpdates, reportMissedDailyUpdates } from "@/server/data/daily-updates";
 import { claimDailyJob, dailyJobDue, dailyJobRuns, releaseDailyJob, type DailyJob } from "@/server/data/daily-jobs";
 import { generate } from "@/lib/ai/client";
 import { MAX_OUTPUT_TOKENS, MODEL_CHAINS } from "@/lib/ai/models";
@@ -113,6 +114,9 @@ export const DAILY_JOBS = {
   dailyReport: { name: "daily_report", at: "09:00" },
   binPurge: { name: "bin_purge", at: "09:10" },
   awaitingPolicy: { name: "awaiting_policy", at: "10:00", until: "19:00" },
+  dailyUpdateFirst: { name: "daily_update_first", at: "17:00", until: "20:30" },
+  dailyUpdateLast: { name: "daily_update_last", at: "20:30", until: "23:59" },
+  dailyUpdateMissed: { name: "daily_update_missed", at: "00:05", until: "10:00" },
 } as const satisfies Record<string, DailyJob>;
 
 /**
@@ -145,7 +149,8 @@ async function runDailyJob(
  * leads whose CapitUp app user withdrew consent; every 5 minutes run the
  * health check (src/server/data/monitoring.ts); and once a day (DAILY_JOBS,
  * with catch-up) send day plans and the monitoring report at 09:00 IST, empty
- * the bin and remind owners of deals awaiting their policy.
+ * the bin, remind owners of deals awaiting their policy, and run the daily
+ * update reminders (17:00, 20:30) and missed list (00:05).
  */
 export async function runScheduled(env: CloudflareEnv, at = new Date(), deps: ScheduledDeps = {}): Promise<void> {
   const ctx = createDataContext(env.DB, env, env.CARDS);
@@ -293,6 +298,21 @@ export async function runScheduled(env: CloudflareEnv, at = new Date(), deps: Sc
     await runDailyJob(ctx, at, runs, DAILY_JOBS.awaitingPolicy, { label: "Awaiting-policy reminders", path: "Awaiting policy reminders", sleep }, async () => {
       const nudged = await nudgeAwaitingPolicy(ctx, at);
       if (nudged > 0) console.log(`Sent ${nudged} awaiting-policy reminder(s).`);
+    });
+
+    // Daily update desk: remind agents at 17:00 and 20:30 India time; just
+    // after midnight tell the reviewers who missed yesterday's.
+    await runDailyJob(ctx, at, runs, DAILY_JOBS.dailyUpdateFirst, { label: "Daily update reminder", path: "Daily update reminders", sleep }, async () => {
+      const sent = await remindDailyUpdates(ctx, "first", at);
+      if (sent > 0) console.log(`Sent ${sent} daily update reminder(s).`);
+    });
+    await runDailyJob(ctx, at, runs, DAILY_JOBS.dailyUpdateLast, { label: "Daily update last call", path: "Daily update reminders", sleep }, async () => {
+      const sent = await remindDailyUpdates(ctx, "last", at);
+      if (sent > 0) console.log(`Sent ${sent} daily update last call(s).`);
+    });
+    await runDailyJob(ctx, at, runs, DAILY_JOBS.dailyUpdateMissed, { label: "Daily update missed list", path: "Daily update reminders", sleep }, async () => {
+      const told = await reportMissedDailyUpdates(ctx, at);
+      if (told > 0) console.log(`Told ${told} reviewer(s) about missed daily updates.`);
     });
   }
 }
