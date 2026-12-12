@@ -312,7 +312,7 @@ describe("daily update reminders", () => {
 });
 
 describe("daily updates on WhatsApp", () => {
-  it("keeps the reminder, the missed list and the 'sent' note off WhatsApp (bell only)", async () => {
+  it("sends the reminder and the missed list with a link (in office hours), but not the 'sent' note", async () => {
     await setWhatsApp(w.ctx, w.admin, w.neha.id, "98765 43211", true);
     await setWhatsApp(w.ctx, w.admin, boss.id, "98765 43212", true);
     const now = new Date();
@@ -333,7 +333,10 @@ describe("daily updates on WhatsApp", () => {
       now,
       "https://lms.example.com",
     );
-    // Ash, 2026-12-12: daily update reminders stay in the bell only.
-    expect(sent.filter((a) => a.title.startsWith("Daily update"))).toEqual([]);
+    const daily = sent.filter((a) => a.title.startsWith("Daily update"));
+    // (Earlier tests' bell items, dated ahead, go out too; what matters is which kinds.)
+    expect(new Set(daily.map((a) => a.title.split(":")[0]))).toEqual(new Set(["Daily update due", "Daily updates missed"]));
+    expect(daily.find((a) => a.title.startsWith(DAILY_DUE_PREFIX))!.body).toContain("Open: https://lms.example.com/daily");
+    expect(daily.find((a) => a.title.startsWith(DAILY_MISSED_PREFIX))!.body).toContain("Open: https://lms.example.com/admin/daily-updates");
   });
 });

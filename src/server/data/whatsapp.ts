@@ -3,21 +3,25 @@ import "server-only";
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 
 import type { BusinessType, PolicyProduct } from "@/lib/database.types";
-import { isIsoDate } from "@/lib/dates";
+import { isIsoDate, startOfBusinessDay, todayInBusinessTz } from "@/lib/dates";
+import { DAILY_ADMIN_PATH, DAILY_DUE_PREFIX, DAILY_MISSED_PREFIX, DAILY_PATH } from "@/lib/daily-updates";
+import { isWorkingTime, lastClosing, officeHoursOn } from "@/lib/working-calendar";
 import { calendarProductLabel } from "@/lib/domain";
 import { toMobileDigits } from "@/lib/mobile";
 import { dueDateToIso } from "@/lib/work-tasks";
 
-import { appSettings, notifications, profiles, whatsappInbound, whatsappLeadDrafts, workTaskMessages, workTasks } from "../db/schema";
+import { appSettings, leads, notifications, profiles, whatsappInbound, whatsappLeadDrafts, workTaskMessages, workTasks } from "../db/schema";
 import type { WhatsAppSender } from "../whatsapp/client";
 import { assertTech, type Actor } from "./actor";
 import { auditInsert } from "./audit";
+import { AWAITING_POLICY_ALERT_PREFIX } from "./awaiting-policy";
 import { CLOSED_WON_ALERT_PREFIX, closedWonDetails, leadUrl } from "./closed-won-alerts";
 import type { DataContext } from "./context";
 import { planFacts } from "./day-plan";
 import { InvalidInputError } from "./errors";
 import { OWNER_ALERT_PREFIX } from "./owners";
 import { PLAYBOOK_ALERT_PREFIX } from "./playbooks";
+import { loadWorkingCalendar } from "./working-calendar";
 import {
   type AudioExt,
   createWorkTask,
@@ -37,10 +41,18 @@ import {
 // their number (Admin > WhatsApp). The per-minute cron sends only a few bell
 // notifications to WhatsApp (Ash, 2026-12-12: the team got task updates on a
 // Saturday): a task assigned to someone, a lead given a new owner, renewal
-// playbook steps, and the Closed Won alert to accounts. Everything else (due
-// and overdue nudges, repeats, scheduled reminders, chat replies, "Need
-// update", approvals, daily update reminders, policy-pending reminders) stays
-// in the bell only. Messages back come through the webhook
+// playbook steps, the Closed Won alert to accounts, daily update reminders and
+// missed lists, and policy-pending reminders. Everything else (due and overdue
+// nudges, repeats, scheduled reminders, chat replies, "Need update",
+// approvals) stays in the bell only.
+//
+// Working-calendar gate (Ash, 2026-12-12): these go out only in office hours
+// on working days (src/lib/working-calendar.ts; days and hours in
+// app_settings, holidays on Admin > Task rules). Anything raised outside them
+// is held, not dropped, and goes out when the office next opens. The one
+// exception is a renewal step for a renewal due within 24 hours, which goes
+// out at any hour. A "Daily update due" reminder goes out only on the day it
+// was made: held past midnight it would be stale, so it stays in the bell. Messages back come through the webhook
 // (src/app/api/whatsapp) and act as that person, under the same rules as the
 // app. People outside the team are passed to the older app or get the
 // admins' auto-reply.
@@ -60,7 +72,11 @@ const SNOOZE_MS = 60 * 60_000;
 export const WHATSAPP_TASK_ALERTS = ["New task from ", "Task handed to you by "];
 /** "Asha raised a task: ..." starts with the raiser's name. */
 const RAISED_PATTERN = "% raised a task: %";
-export const WHATSAPP_LEAD_ALERTS = [PLAYBOOK_ALERT_PREFIX, OWNER_ALERT_PREFIX, CLOSED_WON_ALERT_PREFIX];
+export const WHATSAPP_LEAD_ALERTS = [PLAYBOOK_ALERT_PREFIX, OWNER_ALERT_PREFIX, CLOSED_WON_ALERT_PREFIX, AWAITING_POLICY_ALERT_PREFIX];
+/** For this long after the office opens, messages held since the last close go out. */
+export const HELD_RELEASE_MS = 2 * 60 * 60_000;
+/** A renewal step goes out at any hour when the renewal is due within this long. */
+export const URGENT_RENEWAL_MS = 24 * 60 * 60_000;
 /** After a "Need update", the next message the person sends (without swiping) answers it, within this window. */
 const ANSWER_WINDOW_MS = 2 * 60 * 60_000;
 
@@ -114,13 +130,42 @@ export async function setWhatsApp(ctx: DataContext, actor: Actor, userId: string
 }
 
 /**
- * Sends new task alerts to the WhatsApp of people who have it on. Each one is
- * claimed before sending, so two overlapping runs never send it twice.
- * Returns how many went out.
+ * Sends new alerts to the WhatsApp of people who have it on, inside the
+ * working calendar (see the top of this file). Each one is claimed before
+ * sending, so two overlapping runs never send it twice. Returns how many went out.
  */
 export async function sendWhatsAppAlerts(ctx: DataContext, send: WhatsAppSender, at: Date = new Date(), appUrl?: string): Promise<number> {
-  const since = new Date(at.getTime() - WINDOW_MS).toISOString();
   const stamp = at.toISOString();
+  const today = todayInBusinessTz(at);
+  const { calendar, holidays } = await loadWorkingCalendar(ctx, at);
+  const open = isWorkingTime(at, calendar, holidays);
+  // New alerts are normally sent within the hour. Held ones reach back to the
+  // last close: while the office is shut (for urgent renewals) and in the first
+  // hours after it opens (for everything held overnight or over the weekend).
+  const hourAgo = at.getTime() - WINDOW_MS;
+  const closedAt = lastClosing(at, calendar, holidays);
+  const heldSince = closedAt ? Math.min(Date.parse(closedAt), hourAgo) : hourAgo;
+  const justOpened = open && at.getTime() - Date.parse(officeHoursOn(today, calendar).opens) < HELD_RELEASE_MS;
+  const since = new Date(!open || justOpened ? heldSince : hourAgo).toISOString();
+
+  const title = (prefix: string) => sql`${notifications.title} like ${`${prefix}%`}`;
+  const urgentRenewal = and(
+    isNull(notifications.task_id),
+    title(PLAYBOOK_ALERT_PREFIX),
+    isNotNull(leads.renewal_date),
+    lte(leads.renewal_date, todayInBusinessTz(new Date(at.getTime() + URGENT_RENEWAL_MS))),
+  );
+  const allowed = open
+    ? or(
+        // Task assignments.
+        and(isNotNull(notifications.task_id), or(...WHATSAPP_TASK_ALERTS.map(title), sql`${notifications.title} like ${RAISED_PATTERN}`)),
+        // Renewal steps, new lead owners (a bulk one has no lead), Closed Won and policy pending.
+        and(isNull(notifications.task_id), or(...WHATSAPP_LEAD_ALERTS.map(title))),
+        // Daily update reminders to agents (only on the day they were made) and the missed list to reviewers.
+        and(isNull(notifications.task_id), isNull(notifications.lead_id), title(DAILY_DUE_PREFIX), gte(notifications.created_at, startOfBusinessDay(today))),
+        and(isNull(notifications.task_id), isNull(notifications.lead_id), title(DAILY_MISSED_PREFIX)),
+      )
+    : urgentRenewal;
   const pending = await ctx.db
     .select({
       id: notifications.id,
@@ -132,6 +177,7 @@ export async function sendWhatsAppAlerts(ctx: DataContext, send: WhatsAppSender,
     })
     .from(notifications)
     .innerJoin(profiles, eq(profiles.id, notifications.user_id))
+    .leftJoin(leads, eq(leads.id, notifications.lead_id))
     .where(
       and(
         or(
@@ -140,18 +186,7 @@ export async function sendWhatsAppAlerts(ctx: DataContext, send: WhatsAppSender,
           // Snoozed from WhatsApp: sent again once the hour is up.
           and(eq(notifications.whatsapp_msg_id, SNOOZED), lte(notifications.whatsapp_at, stamp)),
         ),
-        or(
-          // Task assignments.
-          and(
-            isNotNull(notifications.task_id),
-            or(
-              ...WHATSAPP_TASK_ALERTS.map((p) => sql`${notifications.title} like ${`${p}%`}`),
-              sql`${notifications.title} like ${RAISED_PATTERN}`,
-            ),
-          ),
-          // Renewal steps, new lead owners (a bulk one has no lead) and Closed Won.
-          and(isNull(notifications.task_id), or(...WHATSAPP_LEAD_ALERTS.map((p) => sql`${notifications.title} like ${`${p}%`}`))),
-        ),
+        allowed,
         eq(profiles.whatsapp_on, true),
         eq(profiles.is_active, true),
         isNotNull(profiles.whatsapp_phone),
@@ -182,8 +217,12 @@ export async function sendWhatsAppAlerts(ctx: DataContext, send: WhatsAppSender,
     const reminder = n.task_id === null;
     // A Closed Won alert carries the lead's details as they are now, and its link.
     const won = reminder && n.lead_id !== null && n.title.startsWith(CLOSED_WON_ALERT_PREFIX);
-    // A new-owner alert for one lead carries its link.
-    const owner = reminder && n.lead_id !== null && n.title.startsWith(OWNER_ALERT_PREFIX);
+    // A new-owner alert for one lead, and a policy-pending reminder, carry its link.
+    const owner =
+      reminder && n.lead_id !== null && (n.title.startsWith(OWNER_ALERT_PREFIX) || n.title.startsWith(AWAITING_POLICY_ALERT_PREFIX));
+    // A daily update reminder or missed list carries the page's link.
+    const daily = reminder && n.lead_id === null && (n.title.startsWith(DAILY_DUE_PREFIX) || n.title.startsWith(DAILY_MISSED_PREFIX));
+    const dailyLink = appUrl ? `${appUrl.replace(/\/$/, "")}${n.title.startsWith(DAILY_DUE_PREFIX) ? DAILY_PATH : DAILY_ADMIN_PATH}` : "";
     const result = await send({
       to: n.phone!,
       title: n.title,
@@ -191,7 +230,9 @@ export async function sendWhatsAppAlerts(ctx: DataContext, send: WhatsAppSender,
         ? await closedWonDetails(ctx, n.lead_id!, appUrl)
         : owner
           ? `${n.body}\nOpen: ${leadUrl(appUrl, n.lead_id!)}`.slice(0, 900)
-          : n.body,
+          : daily && dailyLink
+            ? `${n.body}\nOpen: ${dailyLink}`.slice(0, 900)
+            : n.body,
       taskId: n.task_id ?? 0,
       ...(reminder ? { buttons: [`seen:${n.id}`, `later:${n.id}`] as [string, string] } : {}),
     });

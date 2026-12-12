@@ -83,7 +83,7 @@ describe("WhatsApp task alerts", () => {
     expect(row?.status).toBe("done");
   });
 
-  it("sends only task assignments, renewal steps, new lead owners and Closed Won; every other bell item stays off WhatsApp", async () => {
+  it("sends only task assignments, renewal steps, new lead owners, Closed Won, daily updates and policy pending; every other bell item stays off WhatsApp", async () => {
     // Ash, 2026-12-12: the team got task updates on WhatsApp on a Saturday.
     await setWhatsApp(w.ctx, w.admin, w.neha.id, "98765 43299", true);
     const task = await createWorkTask(w.ctx, w.admin, { title: "Allow-list task", assignee_id: w.neha.id });
@@ -109,6 +109,10 @@ describe("WhatsApp task alerts", () => {
       item("Lead owner: Allow List Ltd", { lead: true }),
       item("Lead owner: 12 leads"),
       item("Closed Won: Allow List Ltd (Health)", { lead: true }),
+      // Back on WhatsApp, inside the working calendar (working-calendar.test.ts).
+      item("Daily update due: send today's update by midnight"),
+      item("Daily updates missed: Amit Agent (12 Dec 2026)"),
+      item("Policy pending: Allow List Ltd", { lead: true }),
     ];
     const off = [
       item("Due soon: Call Zenith", { task: true }),
@@ -123,9 +127,6 @@ describe("WhatsApp task alerts", () => {
       item("Admin finished: Call Zenith", { task: true }),
       { ...item("Admin replied on: Call Zenith", { task: true }), created_at: new Date(Date.now() - 5 * 60_000).toISOString() },
       { ...item("Admin sent a voice note on: Call Zenith", { task: true }), created_at: new Date(Date.now() - 5 * 60_000).toISOString() },
-      item("Daily update due: send today's update by midnight"),
-      item("Daily updates missed: Amit Agent (12 Dec 2026)"),
-      item("Policy pending: Allow List Ltd", { lead: true }),
       item("Stale lead: Allow List Ltd", { lead: true }),
       // A renewal-step title on a task (the old Task Grid playbook steps) is a task update, not a renewal alert.
       item("Renewal step: old Task Grid step", { task: true }),

@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { friendlyError } from "@/lib/action-errors";
 import { getSession } from "@/lib/auth";
 import { deleteHoliday, deleteSlaRule, saveHoliday, saveSlaRule } from "@/server/data/task-rules";
+import { saveWorkingCalendar } from "@/server/data/working-calendar";
 
 const PAGE = "/admin/task-rules";
 
@@ -46,4 +47,14 @@ export async function saveHolidayAction(formData: FormData): Promise<void> {
 
 export async function deleteHolidayAction(formData: FormData): Promise<void> {
   await run((s) => deleteHoliday(s.ctx, s.actor, String(formData.get("date") ?? "")));
+}
+
+export async function saveWorkingCalendarAction(formData: FormData): Promise<void> {
+  await run((s) =>
+    saveWorkingCalendar(s.ctx, s.actor, {
+      days: formData.getAll("days").map(Number),
+      start: String(formData.get("start") ?? ""),
+      end: String(formData.get("end") ?? ""),
+    }),
+  );
 }

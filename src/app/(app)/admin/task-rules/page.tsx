@@ -10,8 +10,10 @@ import { requireTech } from "@/lib/auth";
 import { formatDate } from "@/lib/dates";
 import { REMINDER_LADDER } from "@/server/data/task-reminders";
 import { listTaskRules } from "@/server/data/task-rules";
+import { readWorkingCalendar } from "@/server/data/working-calendar";
+import { describeWorkingCalendar, WEEKDAY_NAMES } from "@/lib/working-calendar";
 
-import { deleteHolidayAction, deleteSlaRuleAction, saveHolidayAction, saveSlaRuleAction } from "./actions";
+import { deleteHolidayAction, deleteSlaRuleAction, saveHolidayAction, saveSlaRuleAction, saveWorkingCalendarAction } from "./actions";
 
 export const metadata: Metadata = { title: "Task rules" };
 
@@ -23,7 +25,7 @@ const h = (minutes: number) => {
 // The admin layout already requires an admin; the data functions check again.
 export default async function TaskRulesPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const { ctx, actor } = await requireTech();
-  const [{ rules, holidays }, { error }] = await Promise.all([listTaskRules(ctx, actor), searchParams]);
+  const [{ rules, holidays }, calendar, { error }] = await Promise.all([listTaskRules(ctx, actor), readWorkingCalendar(ctx), searchParams]);
 
   return (
     <div className="space-y-6">
@@ -103,6 +105,41 @@ export default async function TaskRulesPage({ searchParams }: { searchParams: Pr
           <Button type="submit" className="sm:col-span-6 sm:justify-self-start">
             Save rule
           </Button>
+        </form>
+      </section>
+
+      <section className="surface space-y-4 p-4 sm:p-5">
+        <div className="space-y-1">
+          <h2 className="text-sm font-medium">Working calendar</h2>
+          <p className="text-sm text-muted-foreground">
+            Now: {describeWorkingCalendar(calendar)}. WhatsApp messages to the team go out only in these hours, never on a day off or a
+            holiday below; anything raised outside them waits for the next opening. Renewal steps due within 24 hours go out at any
+            hour. Other CapitUp apps read the same calendar.
+          </p>
+        </div>
+        <form action={saveWorkingCalendarAction} className="space-y-3">
+          <fieldset className="flex flex-wrap gap-x-4 gap-y-2">
+            <legend className="mb-1.5 text-sm font-medium">Working days</legend>
+            {WEEKDAY_NAMES.map((name, day) => (
+              <label key={name} className="flex items-center gap-1.5 text-sm">
+                <input type="checkbox" name="days" value={day} defaultChecked={calendar.days.includes(day)} className="size-4" />
+                {name}
+              </label>
+            ))}
+          </fieldset>
+          <div className="grid gap-3 sm:grid-cols-4 sm:items-end">
+            <div className="space-y-1.5">
+              <Label htmlFor="office-start">Office opens (IST)</Label>
+              <Input id="office-start" name="start" type="time" defaultValue={calendar.start} required />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="office-end">Office closes (IST)</Label>
+              <Input id="office-end" name="end" type="time" defaultValue={calendar.end === "24:00" ? "23:59" : calendar.end} required />
+            </div>
+            <Button type="submit" className="sm:justify-self-start">
+              Save calendar
+            </Button>
+          </div>
         </form>
       </section>
 
