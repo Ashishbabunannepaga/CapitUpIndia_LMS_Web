@@ -86,7 +86,7 @@ describe("repeating tasks and scheduled reminders", () => {
     expect(thread?.messages[0].body).toBe("Repeats every Mon, Wed, Fri. Created when the previous one was done.");
   });
 
-  it("sends a scheduled reminder once, with its own text, to the bell and WhatsApp", async () => {
+  it("sends a scheduled reminder once, with its own text, to the bell only", async () => {
     await setWhatsApp(w.ctx, w.admin, w.neha.id, "98765 11111", true);
     const at = new Date();
     const task = await createWorkTask(w.ctx, w.amit, {
@@ -120,8 +120,9 @@ describe("repeating tasks and scheduled reminders", () => {
     expect(reminder.title).toBe("Reminder: Send the GPA renewal quote");
     expect(reminder.body).toMatch(/^Quote is due tonight, check the insurer's reply · P2 · due /);
 
-    expect(await sendWhatsAppAlerts(w.ctx, send, later)).toBe(1);
-    expect(sent[0]).toMatchObject({ to: "919876511111", taskId: task.id, title: "Reminder: Send the GPA renewal quote" });
+    // Bell only: scheduled task reminders no longer go to WhatsApp (Ash, 2026-12-12).
+    expect(await sendWhatsAppAlerts(w.ctx, send, later)).toBe(0);
+    expect(sent).toHaveLength(0);
 
     // The line in the chat is history, not conversation.
     const thread = await getTaskThread(w.ctx, w.neha, task.id);

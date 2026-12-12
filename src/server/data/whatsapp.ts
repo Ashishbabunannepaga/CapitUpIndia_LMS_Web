@@ -17,10 +17,7 @@ import type { DataContext } from "./context";
 import { planFacts } from "./day-plan";
 import { InvalidInputError } from "./errors";
 import { OWNER_ALERT_PREFIX } from "./owners";
-import { AWAITING_POLICY_ALERT_PREFIX } from "./awaiting-policy";
-import { DAILY_ADMIN_PATH, DAILY_DUE_PREFIX, DAILY_MISSED_PREFIX, DAILY_PATH } from "@/lib/daily-updates";
 import { PLAYBOOK_ALERT_PREFIX } from "./playbooks";
-import { SCHEDULED_REMINDER_PREFIX } from "./task-reminders";
 import {
   type AudioExt,
   createWorkTask,
@@ -36,15 +33,17 @@ import {
   VOICE_MAX_MS,
 } from "./work-tasks";
 
-// WhatsApp task alerts for the team. An admin turns them on per person with
-// their number (Admin > WhatsApp). The per-minute cron sends the important
-// Task Grid bell notifications (due soon, due now, overdue, escalations, new
-// tasks, approvals, renewal steps) to WhatsApp with Done and Snooze 1h
-// buttons. Messages back come through the webhook (src/app/api/whatsapp) and
-// act as that person, under the same rules as the app: buttons, replies and
-// voice notes into task chats, new tasks, and questions for the copilot.
-// People outside the team are passed to the older app or get the admins'
-// auto-reply.
+// WhatsApp alerts for the team. An admin turns them on per person with
+// their number (Admin > WhatsApp). The per-minute cron sends only a few bell
+// notifications to WhatsApp (Ash, 2026-12-12: the team got task updates on a
+// Saturday): a task assigned to someone, a lead given a new owner, renewal
+// playbook steps, and the Closed Won alert to accounts. Everything else (due
+// and overdue nudges, repeats, scheduled reminders, chat replies, "Need
+// update", approvals, daily update reminders, policy-pending reminders) stays
+// in the bell only. Messages back come through the webhook
+// (src/app/api/whatsapp) and act as that person, under the same rules as the
+// app. People outside the team are passed to the older app or get the
+// admins' auto-reply.
 
 /** Alerts per cron run, to stay within the Worker's limits. */
 export const WHATSAPP_BATCH = 30;
@@ -53,15 +52,17 @@ const WINDOW_MS = 60 * 60_000;
 /** Marks a renewal reminder the person snoozed from WhatsApp; whatsapp_at is then when to send it again. */
 const SNOOZED = "snoozed";
 const SNOOZE_MS = 60 * 60_000;
-/** Bell notifications that also go to WhatsApp (by their title). */
-const ALERT_PREFIXES = [DAILY_DUE_PREFIX, DAILY_MISSED_PREFIX, CLOSED_WON_ALERT_PREFIX, OWNER_ALERT_PREFIX, AWAITING_POLICY_ALERT_PREFIX, "Due soon:", "Due now:", "Overdue by", "Still not done:", "New task from", "Approval needed", "Renewal step:", "Repeating task:", SCHEDULED_REMINDER_PREFIX, NEED_UPDATE_PREFIX];
-/** Task chat messages ("Asha replied on: ..."), which also go to WhatsApp so the chat carries on there. */
-const CHAT_PATTERNS = ["% replied on: %", "% sent a voice note on: %"];
-/** A chat message waits this long, so someone who is in the app reads it there instead. */
-const CHAT_DELAY_MS = 60_000;
+/**
+ * The only bell notifications that also go to WhatsApp, by how their title starts.
+ * Task assignments (new, handed over, raised to someone) carry a task; the rest are
+ * lead alerts with no task behind them.
+ */
+export const WHATSAPP_TASK_ALERTS = ["New task from ", "Task handed to you by "];
+/** "Asha raised a task: ..." starts with the raiser's name. */
+const RAISED_PATTERN = "% raised a task: %";
+export const WHATSAPP_LEAD_ALERTS = [PLAYBOOK_ALERT_PREFIX, OWNER_ALERT_PREFIX, CLOSED_WON_ALERT_PREFIX];
 /** After a "Need update", the next message the person sends (without swiping) answers it, within this window. */
 const ANSWER_WINDOW_MS = 2 * 60 * 60_000;
-const SWIPE_HINT = "Swipe to reply here.";
 
 /** A 10-digit Indian mobile (+91, 91 or 0 in front is fine), stored with 91 in front for WhatsApp. */
 export function normalizeWhatsAppPhone(input: string): string {
@@ -139,36 +140,21 @@ export async function sendWhatsAppAlerts(ctx: DataContext, send: WhatsAppSender,
           // Snoozed from WhatsApp: sent again once the hour is up.
           and(eq(notifications.whatsapp_msg_id, SNOOZED), lte(notifications.whatsapp_at, stamp)),
         ),
-        // Task alerts, and lead alerts with no task behind them: renewal playbook reminders, Closed Won
-        // alerts, awaiting-policy reminders and new-owner alerts (a bulk one has no lead).
         or(
-          isNotNull(notifications.task_id),
-          sql`${notifications.title} like ${`${OWNER_ALERT_PREFIX}%`}`,
-          // Daily update reminders to agents and the missed list to reviewers (no lead, no task).
-          sql`${notifications.title} like ${`${DAILY_DUE_PREFIX}%`}`,
-          sql`${notifications.title} like ${`${DAILY_MISSED_PREFIX}%`}`,
+          // Task assignments.
           and(
-            isNotNull(notifications.lead_id),
+            isNotNull(notifications.task_id),
             or(
-              sql`${notifications.title} like ${`${PLAYBOOK_ALERT_PREFIX}%`}`,
-              sql`${notifications.title} like ${`${CLOSED_WON_ALERT_PREFIX}%`}`,
-              sql`${notifications.title} like ${`${AWAITING_POLICY_ALERT_PREFIX}%`}`,
+              ...WHATSAPP_TASK_ALERTS.map((p) => sql`${notifications.title} like ${`${p}%`}`),
+              sql`${notifications.title} like ${RAISED_PATTERN}`,
             ),
           ),
+          // Renewal steps, new lead owners (a bulk one has no lead) and Closed Won.
+          and(isNull(notifications.task_id), or(...WHATSAPP_LEAD_ALERTS.map((p) => sql`${notifications.title} like ${`${p}%`}`))),
         ),
         eq(profiles.whatsapp_on, true),
         eq(profiles.is_active, true),
         isNotNull(profiles.whatsapp_phone),
-        or(
-          ...ALERT_PREFIXES.map((p) => sql`${notifications.title} like ${`${p}%`}`),
-          // Chat messages: only while still unread, and not in the first minute.
-          and(
-            isNotNull(notifications.task_id),
-            isNull(notifications.read_at),
-            lte(notifications.created_at, new Date(at.getTime() - CHAT_DELAY_MS).toISOString()),
-            or(...CHAT_PATTERNS.map((p) => sql`${notifications.title} like ${p}`)),
-          ),
-        ),
       ),
     )
     .orderBy(asc(notifications.created_at), asc(notifications.id))
@@ -194,15 +180,10 @@ export async function sendWhatsAppAlerts(ctx: DataContext, send: WhatsAppSender,
   for (const n of pending) {
     if (!mine.has(n.id)) continue;
     const reminder = n.task_id === null;
-    const chat = !reminder && (n.title.startsWith(NEED_UPDATE_PREFIX) || / (replied|sent a voice note) on: /.test(n.title));
     // A Closed Won alert carries the lead's details as they are now, and its link.
     const won = reminder && n.lead_id !== null && n.title.startsWith(CLOSED_WON_ALERT_PREFIX);
-    // A new-owner alert for one lead, and an awaiting-policy reminder, carry its link.
-    const owner =
-      reminder && n.lead_id !== null && (n.title.startsWith(OWNER_ALERT_PREFIX) || n.title.startsWith(AWAITING_POLICY_ALERT_PREFIX));
-    // A daily update reminder or missed list carries the page's link.
-    const daily = reminder && n.lead_id === null && (n.title.startsWith(DAILY_DUE_PREFIX) || n.title.startsWith(DAILY_MISSED_PREFIX));
-    const dailyLink = appUrl ? `${appUrl.replace(/\/$/, "")}${n.title.startsWith(DAILY_DUE_PREFIX) ? DAILY_PATH : DAILY_ADMIN_PATH}` : "";
+    // A new-owner alert for one lead carries its link.
+    const owner = reminder && n.lead_id !== null && n.title.startsWith(OWNER_ALERT_PREFIX);
     const result = await send({
       to: n.phone!,
       title: n.title,
@@ -210,9 +191,7 @@ export async function sendWhatsAppAlerts(ctx: DataContext, send: WhatsAppSender,
         ? await closedWonDetails(ctx, n.lead_id!, appUrl)
         : owner
           ? `${n.body}\nOpen: ${leadUrl(appUrl, n.lead_id!)}`.slice(0, 900)
-          : daily && dailyLink
-            ? `${n.body}\nOpen: ${dailyLink}`.slice(0, 900)
-            : chat ? `${n.body} · ${SWIPE_HINT}` : n.body,
+          : n.body,
       taskId: n.task_id ?? 0,
       ...(reminder ? { buttons: [`seen:${n.id}`, `later:${n.id}`] as [string, string] } : {}),
     });

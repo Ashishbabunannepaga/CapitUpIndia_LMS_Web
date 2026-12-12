@@ -37,7 +37,7 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
       <PageHeader
         eyebrow="Admin"
         title="WhatsApp"
-        description="Task alerts on WhatsApp for the team, with Done and Snooze 1h buttons. The team can also reply into task chats, send voice notes, add tasks and ask questions from WhatsApp."
+        description="WhatsApp alerts for the team: task assignments, renewal steps, new lead owners and Closed Won. Other task updates stay in the bell. The team can also reply into task chats, send voice notes, add tasks and ask questions from WhatsApp."
       />
       {error ? <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p> : null}
       {ok ? <p className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">{ok}</p> : null}
