@@ -5,15 +5,16 @@ WhatsApp Cloud API. Each alert has **Done** and **Snooze 1h** buttons, and
 pressing one updates the task in the LMS as that person. The team can also
 reply, send voice notes, add tasks and ask questions on WhatsApp (section 5).
 
-These alerts are sent:
-- Due soon
-- Due now
-- Overdue
-- Escalations
-- New tasks
-- Approvals needed
+Only these alerts are sent (Ash, 2026-12-12, after the team got task updates on a Saturday):
+- A task assigned to someone: new task, task handed over, task raised to someone
 - Renewal playbook steps
-- Repeating tasks
+- A lead given a new owner
+- Closed Won alerts to accounts (Admin > WhatsApp > Closed Won alerts)
+
+Everything else stays in the bell only: due soon, due now, overdue, still not done,
+repeating tasks, scheduled task reminders, Need update, task chat replies, approvals,
+daily update reminders and missed lists, and policy-pending reminders. The list lives
+in `WHATSAPP_TASK_ALERTS` / `WHATSAPP_LEAD_ALERTS` in `src/server/data/whatsapp.ts`.
 
 Code:
 - `src/server/whatsapp/client.ts` sends the alerts and checks webhook signatures.
@@ -85,12 +86,11 @@ acts as that person, under the same rules as the app.
 
 - **Done** or **Snooze** (a button, a word or a voice note) on an alert closes or pauses that task.
 - A swipe-reply to an alert goes into that task's chat. A voice note is kept with its transcript.
-- **Need update** (task screen, giver or admin): the assignee gets a "Need update:" alert with the
-  optional note. Their next message within two hours, swiped or not, goes into that task's chat
+- **Need update** (task screen, giver or admin): the assignee gets a "Need update:" bell item with the
+  optional note (bell only since 2026-12-12, so the WhatsApp answer routing below no longer starts). Their next message within two hours, swiped or not, goes into that task's chat
   (unless it starts with "todo:"/"lead:" or they already answered in the app).
-- Chat messages on a task ("Amit replied on: ...") also go to the other person's WhatsApp when they
-  are still unread after a minute, so a swipe-reply keeps the conversation going both ways. Each new
-  message replaces the earlier bell item once that one has gone out on WhatsApp.
+- Chat messages on a task ("Amit replied on: ...") stay in the bell; they no longer go to WhatsApp
+  (since 2026-12-12). A swipe-reply to an assignment alert still lands in that task's chat.
 - `todo: ...` or `remind me ...` adds their own task. A teammate's name first (`Sravani: send the GMC quote by Friday`) gives one. Agents can only raise tasks to admins, as in the app.
 - A **forwarded** or pasted client message (long, with a phone number or email, not a question), a **photo** (visiting card, client details) or a **PDF** (quote request, old policy), or text starting `lead:`, becomes a lead draft. The reply has a link to Add lead with every field filled in; nothing is saved until they press Save lead. Drafts open only for the person who made them, for 7 days (table `whatsapp_lead_drafts`). Files must be under 5 MB.
 - Anything else is a question for the Task Grid copilot ("what is overdue?", "my renewals this week"). It answers from their own tasks, renewals and leads only.
