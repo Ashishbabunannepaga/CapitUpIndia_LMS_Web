@@ -12,6 +12,13 @@ export async function testWorld() {
   const admin = adminProfile;
   const amit = await createUser(ctx, admin, { email: "amit@capitup.test", fullName: "Amit Agent", password: PASSWORD });
   const neha = await createUser(ctx, admin, { email: "neha@capitup.test", fullName: "Neha Agent", password: PASSWORD });
+  // Tests run at any hour and on any day, so the office is open around the
+  // clock here. The working-calendar gate has its own tests, which set the
+  // real Monday-Friday office hours.
+  await d1
+    .prepare("update app_settings set value = ? where key = 'working_calendar'")
+    .bind(JSON.stringify({ days: [0, 1, 2, 3, 4, 5, 6], start: "00:00", end: "24:00", timezone: "Asia/Kolkata" }))
+    .run();
   return { ctx, d1, admin, amit, neha, dispose };
 }
 

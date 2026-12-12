@@ -10,11 +10,33 @@ Only these alerts are sent (Ash, 2026-12-12, after the team got task updates on 
 - Renewal playbook steps
 - A lead given a new owner
 - Closed Won alerts to accounts (Admin > WhatsApp > Closed Won alerts)
+- Daily update reminders (only on the day they were made) and the missed list to reviewers
+- Policy-pending reminders
 
 Everything else stays in the bell only: due soon, due now, overdue, still not done,
-repeating tasks, scheduled task reminders, Need update, task chat replies, approvals,
-daily update reminders and missed lists, and policy-pending reminders. The list lives
-in `WHATSAPP_TASK_ALERTS` / `WHATSAPP_LEAD_ALERTS` in `src/server/data/whatsapp.ts`.
+repeating tasks, scheduled task reminders, Need update, task chat replies and approvals.
+The list lives in `WHATSAPP_TASK_ALERTS` / `WHATSAPP_LEAD_ALERTS` in `src/server/data/whatsapp.ts`.
+
+### Working calendar (office hours gate)
+
+All of the above go out only in office hours on working days: Monday to Friday,
+09:30-18:30 India time, not on holidays. Anything raised outside them is **held, not
+dropped**, and goes out when the office next opens (a task assigned on Saturday
+arrives Monday 09:30, or Tuesday if Monday is a holiday). Held messages go out in the
+first two hours after opening.
+
+- **Exception:** a renewal step whose renewal is due within 24 hours (or already past)
+  goes out at any hour.
+- A "Daily update due" reminder that was held past its own day is stale and stays in
+  the bell (for example the 20:30 "last call", or a Saturday reminder).
+- Days and hours: `app_settings` key `working_calendar`
+  (`{"days":[1,2,3,4,5],"start":"09:30","end":"18:30","timezone":"Asia/Kolkata"}`, 0 = Sunday),
+  edited on Admin > Task rules > Working calendar.
+- Holidays: the `business_holidays` table, edited on Admin > Task rules > Holidays (the
+  same list task nudges and daily updates already use).
+- Other CapitUp apps read the same calendar from `GET /api/working-calendar` (public,
+  read-only: days, hours, timezone and holidays from last week on).
+- Code: `src/lib/working-calendar.ts` (rules), `src/server/data/working-calendar.ts` (storage).
 
 Code:
 - `src/server/whatsapp/client.ts` sends the alerts and checks webhook signatures.

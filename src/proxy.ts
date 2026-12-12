@@ -9,7 +9,8 @@ import { proxiedClientIp } from "@/lib/client-ip";
 // the uptime check (src/app/api/health/route.ts) and shows no data. The web
 // app manifest and the push service worker (public/sw.js) hold no data.
 // /api/whatsapp is Meta's webhook; it accepts only requests Meta signed.
-const PUBLIC_PATHS = ["/login", "/auth", "/api/auth", "/setup", "/api/health", "/api/whatsapp", "/manifest.webmanifest", "/sw.js"];
+// /api/working-calendar shares only the office days, hours and holidays.
+const PUBLIC_PATHS = ["/login", "/auth", "/api/auth", "/setup", "/api/health", "/api/whatsapp", "/api/working-calendar", "/manifest.webmanifest", "/sw.js"];
 
 /**
  * Sends visitors without a session cookie to /login. This is a convenience
