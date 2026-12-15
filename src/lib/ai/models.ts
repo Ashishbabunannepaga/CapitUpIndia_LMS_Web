@@ -78,6 +78,7 @@ export const MODEL_TIMEOUT_MS = 25_000;
 export const MAX_OUTPUT_TOKENS = {
   lead: 1_200,
   policy: 800,
+  policyLead: 1_500,
   bulk: 6_000,
   followUp: 300,
   taskSummary: 350,

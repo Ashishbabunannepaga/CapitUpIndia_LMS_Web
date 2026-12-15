@@ -1,0 +1,21 @@
+{
+  "insured_name": "Anita Desai",
+  "business_type": "",
+  "insurer": "Demo Motor Insurance",
+  "policy_number": "DMI-PC-77881",
+  "policy_product": "Motor",
+  "cover_type": "",
+  "plan_name": "Private Car Package Policy",
+  "policy_start_date": "2026-03-10",
+  "policy_end_date": "2027-03-09",
+  "premium": "18,900.50",
+  "sum_insured": "6,50,000",
+  "lives_covered": "",
+  "intermediary": "",
+  "contact_name": "",
+  "contact_designation": "",
+  "contact_phone": "1800 123 4567, 7012345678",
+  "contact_email": "",
+  "address": "",
+  "other_details": "Registration: TS09AB1234\nVehicle: Example Hatch VXI 2022\nNCB 25%"
+}

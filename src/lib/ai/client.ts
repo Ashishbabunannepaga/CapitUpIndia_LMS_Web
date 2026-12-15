@@ -17,7 +17,11 @@ import { callOpenAi, callOpenAiTranscribe, openAiKey, ProviderFatalError } from 
 // sent, so it never slows the user down.
 
 export class AiUnavailableError extends Error {
-  constructor(message = "AI is not available right now.") {
+  constructor(
+    message = "AI is not available right now.",
+    /** config: no key; account: key refused or no credit; busy: rate limited; failed: no model could use the input. */
+    readonly reason: "config" | "account" | "busy" | "failed" = "failed",
+  ) {
     super(message);
     this.name = "AiUnavailableError";
   }
@@ -88,7 +92,7 @@ type GenerateOptions<T> = {
  */
 export async function generate<T>(opts: GenerateOptions<T>): Promise<{ value: T; model: string }> {
   const apiKey = openAiKey();
-  if (!apiKey) throw new AiUnavailableError("AI is not configured on this server (OPENAI_API_KEY is missing).");
+  if (!apiKey) throw new AiUnavailableError("AI is not configured on this server (OPENAI_API_KEY is missing).", "config");
   await enforceRateLimit(opts.ctx, opts.user, opts.rateLimitCalls ?? 1);
 
   let lastError: unknown;
@@ -115,14 +119,16 @@ export async function generate<T>(opts: GenerateOptions<T>): Promise<{ value: T;
       if (error instanceof ProviderFatalError) break;
     }
   }
+  const busy = !(lastError instanceof ProviderFatalError) && lastError instanceof Error && /\b429\b|rate/i.test(lastError.message);
   throw new AiUnavailableError(
     lastError instanceof ProviderFatalError
       ? lastError.kind === "quota"
         ? "The OpenAI account is out of credit. An admin needs to add credit on platform.openai.com."
         : "The OpenAI key was refused. An admin needs to check the OPENAI_API_KEY secret."
-      : lastError instanceof Error && /\b429\b|rate/i.test(lastError.message)
+      : busy
         ? "The AI service is busy right now. Try again shortly."
         : "The AI service could not process this request.",
+    lastError instanceof ProviderFatalError ? "account" : busy ? "busy" : "failed",
   );
 }
 

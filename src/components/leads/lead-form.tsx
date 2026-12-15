@@ -100,6 +100,8 @@ type Props = {
   siblings?: SiblingCard[];
   /** Edit form: open with one new policy card ready to fill. */
   startWithNewCard?: boolean;
+  /** Fields to point out on a prefilled form (e.g. "Not in the policy document"), by field name. */
+  flags?: Partial<Record<string, string>>;
 };
 
 const EMPTY: Record<string, string> = {
@@ -154,6 +156,7 @@ function Field({
   name,
   error,
   hint,
+  flag,
   className,
   children,
 }: {
@@ -161,16 +164,23 @@ function Field({
   name: string;
   error?: string;
   hint?: string;
+  /** Points the field out to the person checking a prefilled form. */
+  flag?: string;
   className?: string;
   children: React.ReactNode;
 }) {
   return (
-    <div className={cn("space-y-1.5", className)}>
+    <div className={cn("space-y-1.5", flag && !error && "rounded-lg bg-amber-50/70 p-2 ring-1 ring-amber-300", className)} data-flagged={flag && !error ? "" : undefined}>
       <Label htmlFor={name}>{label}</Label>
       {children}
       {error ? (
         <p id={`${name}-error`} className="text-xs text-destructive">
           {error}
+        </p>
+      ) : flag ? (
+        <p className="flex items-center gap-1 text-xs font-medium text-amber-800">
+          <AlertTriangle className="size-3.5 shrink-0" />
+          {flag}
         </p>
       ) : hint ? (
         <p className="text-xs text-muted-foreground">{hint}</p>
@@ -444,6 +454,7 @@ export function LeadForm({
   groups = [],
   siblings = [],
   startWithNewCard = false,
+  flags = {},
 }: Props) {
   // One action for the form: "Add my contacts to this lead" buttons carry
   // merge_into and go to the merge action; everything else saves.
@@ -598,6 +609,7 @@ export function LeadForm({
             name="client_name"
             error={errors.client_name}
             hint={checking && shouldCheck ? "Checking for existing records…" : undefined}
+            flag={flags.client_name}
             className="md:col-span-2 xl:col-span-3"
           >
             <div className="relative">
@@ -724,7 +736,7 @@ export function LeadForm({
               />
             </Field>
           </div>
-          <Field label="Policy product" name="policy_product">
+          <Field label="Policy product" name="policy_product" flag={flags.policy_product}>
             <NativeSelect
               id="policy_product"
               name="policy_product"
@@ -738,7 +750,7 @@ export function LeadForm({
           </Field>
           {/* Hidden (not removed) without a product, so an edit never clears saved values. */}
           <div className={cn("grid gap-4 md:col-span-2 md:grid-cols-2 xl:col-span-3 xl:grid-cols-3", !hasProduct && "hidden")}>
-            <Field label="Premium (₹, optional)" name="premium_inr" error={errors.premium_inr}>
+            <Field label="Premium (₹, optional)" name="premium_inr" error={errors.premium_inr} flag={flags.premium_inr}>
               <Input
                 id="premium_inr"
                 name="premium_inr"
@@ -749,10 +761,10 @@ export function LeadForm({
                 aria-invalid={Boolean(errors.premium_inr)}
               />
             </Field>
-            <Field label="Insurer (optional)" name="insurer_name" error={errors.insurer_name}>
+            <Field label="Insurer (optional)" name="insurer_name" error={errors.insurer_name} flag={flags.insurer_name}>
               <Input id="insurer_name" name="insurer_name" maxLength={200} defaultValue={values.insurer_name} placeholder="e.g. HDFC Ergo" />
             </Field>
-            <Field label="Policy number (optional)" name="policy_number" error={errors.policy_number}>
+            <Field label="Policy number (optional)" name="policy_number" error={errors.policy_number} flag={flags.policy_number}>
               <Input id="policy_number" name="policy_number" maxLength={100} defaultValue={values.policy_number} />
             </Field>
           </div>
@@ -767,11 +779,11 @@ export function LeadForm({
               if (product && kind.policy_product === UNSPECIFIED_PRODUCT) setKindChoice({ ...kind, key: formKey, policy_product: product });
             }}
           />
-          {/* The address comes from a scanned visiting card only; it is kept, never typed here. */}
+          {/* The address comes from a scanned visiting card or policy only; it is kept, never typed here. */}
           {values.address ? (
             <div className="space-y-1.5 md:col-span-2">
               <input type="hidden" name="address" value={values.address} />
-              <p className="text-sm font-medium">Address (from the visiting card)</p>
+              <p className="text-sm font-medium">Address (from the card or policy)</p>
               <p className="rounded-md border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">{values.address}</p>
             </div>
           ) : null}
@@ -788,6 +800,7 @@ export function LeadForm({
               label={dateRequired ? "Renewal date" : "Renewal date (optional)"}
               name="renewal_date"
               error={errors.renewal_date}
+              flag={flags.renewal_date}
               hint={
                 dateRequired
                   ? "Required for renewals and rollovers. Reminders run from T-30 days to the day before the policy expires."
@@ -930,7 +943,7 @@ export function LeadForm({
             description={prefix === "poc" ? "Designation defaults to poc unless you enter one." : "Optional."}
           >
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Name" name={`${prefix}_name`} error={errors[`${prefix}_name`]}>
+              <Field label="Name" name={`${prefix}_name`} error={errors[`${prefix}_name`]} flag={flags[`${prefix}_name`]}>
                 <Input id={`${prefix}_name`} name={`${prefix}_name`} maxLength={120} defaultValue={values[`${prefix}_name`]} />
               </Field>
               <Field label="Designation" name={`${prefix}_designation`} error={errors[`${prefix}_designation`]}>
@@ -942,7 +955,7 @@ export function LeadForm({
                   placeholder="poc"
                 />
               </Field>
-              <Field label="Phone" name={`${prefix}_contact_number`} error={errors[`${prefix}_contact_number`]}>
+              <Field label="Phone" name={`${prefix}_contact_number`} error={errors[`${prefix}_contact_number`]} flag={flags[`${prefix}_contact_number`]}>
                 <MobileInput
                   id={`${prefix}_contact_number`}
                   name={`${prefix}_contact_number`}
@@ -950,7 +963,7 @@ export function LeadForm({
                   aria-invalid={Boolean(errors[`${prefix}_contact_number`])}
                 />
               </Field>
-              <Field label="Email" name={`${prefix}_email_id`} error={errors[`${prefix}_email_id`]}>
+              <Field label="Email" name={`${prefix}_email_id`} error={errors[`${prefix}_email_id`]} flag={flags[`${prefix}_email_id`]}>
                 <Input
                   id={`${prefix}_email_id`}
                   name={`${prefix}_email_id`}
