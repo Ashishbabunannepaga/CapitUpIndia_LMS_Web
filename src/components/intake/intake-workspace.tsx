@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useTransition } from "react";
-import { Camera, ImageUp, Info, Loader2, Mic, MicOff, PenLine, ScanLine, ScanText, Sparkles, X } from "lucide-react";
+import { AlertTriangle, Camera, FileText, FileUp, ImageUp, Info, Loader2, Mic, MicOff, PenLine, ScanLine, ScanText, Sparkles, X } from "lucide-react";
 
 import type { ExtractedLead } from "@/lib/ai/lead-cleanup";
 import { extractLeadFromText, scanVisitingCard, type ExtractionResult } from "@/app/(app)/intake/actions";
@@ -9,6 +9,7 @@ import { LeadForm } from "@/components/leads/lead-form";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cardFormData, prepareCardImages } from "@/lib/card-image";
+import { isPolicyFileType, readPolicyDocument, type IntakeStage } from "@/lib/policy-intake-client";
 import { cn } from "@/lib/utils";
 
 export type IntakeMode = "ai" | "manual";
@@ -58,7 +59,17 @@ function ModeSwitch({ mode, onChange }: { mode: IntakeMode; onChange: (mode: Int
   );
 }
 
-type Extracted = Extract<ExtractionResult, { ok: true }> & { previewUrl?: string; from: "text" | "card" | "whatsapp" };
+type Extracted = Extract<ExtractionResult, { ok: true }> & {
+  previewUrl?: string;
+  from: "text" | "card" | "whatsapp" | "policy";
+  /** Policy document only: the form's policy fields, what it didn't show, and decisions to check. */
+  extra?: Record<string, string>;
+  missing?: { field: string; label: string }[];
+  notices?: string[];
+  fileName?: string;
+};
+
+const NOT_IN_DOCUMENT = "Not found in the policy. Fill it in if you know it.";
 
 // ---------------------------------------------------------------------------
 // Speech input (Web Speech API, where the browser has it)
@@ -204,13 +215,16 @@ export function IntakeWorkspace({
     fromWhatsApp ? { ok: true, lead: fromWhatsApp.lead, dropped: fromWhatsApp.dropped, source: "ai", from: "whatsapp" } : null,
   );
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<"text" | "card" | null>(null);
+  const [busy, setBusy] = useState<"text" | "card" | "policy" | null>(null);
+  const [policyStage, setPolicyStage] = useState<IntakeStage>("compressing");
+  const [policyDragging, setPolicyDragging] = useState(false);
   const [, startTransition] = useTransition();
   const [dragging, setDragging] = useState(false);
   const [webcam, setWebcam] = useState(false);
   const [version, setVersion] = useState(0);
   const fileInput = useRef<HTMLInputElement>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
+  const policyInput = useRef<HTMLInputElement>(null);
   const formAnchor = useRef<HTMLDivElement>(null);
 
   const dictation = useDictation((text) => setNotes((current) => (current ? `${current} ${text}` : text)));
@@ -263,9 +277,44 @@ export function IntakeWorkspace({
     });
   }
 
+  function readPolicy(file: File) {
+    setError(null);
+    if (!isPolicyFileType(file)) {
+      setError("Use a PDF or a JPEG, PNG or WebP photo of the policy.");
+      return;
+    }
+    setBusy("policy");
+    setPolicyStage("compressing");
+    startTransition(async () => {
+      try {
+        const res = await readPolicyDocument(file, setPolicyStage);
+        if (res.ok) {
+          show({
+            ok: true,
+            lead: res.lead,
+            dropped: res.dropped,
+            source: "ai",
+            from: "policy",
+            extra: res.extra,
+            missing: res.missing,
+            notices: res.notices,
+            fileName: res.fileName,
+          });
+        } else setError(res.error);
+      } catch {
+        setError("The policy could not be read. Try again, or add the lead manually.");
+      } finally {
+        setBusy(null);
+      }
+    });
+  }
+
+  const flags = result?.missing ? Object.fromEntries(result.missing.map((m) => [m.field, NOT_IN_DOCUMENT])) : undefined;
+
   const prefill = result
     ? {
         ...Object.fromEntries(Object.entries(result.lead).map(([k, v]) => [k, String(v)])),
+        ...result.extra,
         // A scanned card is the lead's source; notes could be anything, so the agent picks.
         ...(result.from === "card" ? { lead_source: "OCR/Card" } : result.from === "whatsapp" ? { lead_source: "WhatsApp" } : {}),
       }
@@ -288,7 +337,7 @@ export function IntakeWorkspace({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <ModeSwitch mode={mode} onChange={setMode} />
         <p className="text-sm text-muted-foreground">
-          Paste notes, dictate or scan a card. Prefer typing it in?{" "}
+          Paste notes, dictate, scan a card or upload a policy. Prefer typing it in?{" "}
           <button type="button" className="font-medium text-primary hover:underline" onClick={() => setMode("manual")}>
             Add manually
           </button>
@@ -297,11 +346,11 @@ export function IntakeWorkspace({
       {!aiConfigured ? (
         <p className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
           <Info className="mt-0.5 size-4 shrink-0" />
-          AI is not configured on this server yet, so notes use basic extraction and card scanning is unavailable.
+          AI is not configured on this server yet, so notes use basic extraction and card and policy reading are unavailable.
         </p>
       ) : null}
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
         <section className="flex flex-col rounded-2xl border bg-card p-5 shadow-card">
           <div className="mb-3 flex items-center justify-between gap-2">
             <div>
@@ -424,6 +473,65 @@ export function IntakeWorkspace({
             </div>
           )}
         </section>
+
+        <section className="flex flex-col rounded-2xl border bg-card p-5 shadow-card md:col-span-2 xl:col-span-1" aria-labelledby="policy-intake-title">
+          <div className="mb-3">
+            <h2 id="policy-intake-title" className="font-semibold">
+              Policy document
+            </h2>
+            <p className="text-sm text-muted-foreground">Upload an older policy (PDF or photo). AI fills the lead form from it.</p>
+          </div>
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setPolicyDragging(true);
+            }}
+            onDragLeave={() => setPolicyDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setPolicyDragging(false);
+              const file = e.dataTransfer.files?.[0];
+              if (file && aiConfigured && busy === null) readPolicy(file);
+            }}
+            className={cn(
+              "flex min-h-44 flex-1 flex-col items-center justify-center gap-3 rounded-lg border-2 border-dashed p-6 text-center transition-colors",
+              policyDragging ? "border-primary bg-accent" : "border-border",
+              !aiConfigured && "opacity-60",
+            )}
+          >
+            {busy === "policy" ? (
+              <>
+                <Loader2 className="size-8 animate-spin text-primary" />
+                <p className="text-sm font-medium" role="status">
+                  {policyStage === "compressing" ? "Preparing the file…" : "Reading the policy… this can take up to half a minute."}
+                </p>
+              </>
+            ) : (
+              <>
+                <FileText className="size-8 text-muted-foreground" />
+                <p className="text-sm text-muted-foreground">Drag a policy schedule, certificate or renewal notice here</p>
+                <Button type="button" variant="outline" size="sm" disabled={!aiConfigured || busy !== null} onClick={() => policyInput.current?.click()}>
+                  <FileUp />
+                  Upload policy
+                </Button>
+                <p className="text-xs text-muted-foreground">Multi-page and scanned PDFs work. Nothing is saved until you press Save lead.</p>
+              </>
+            )}
+            <input
+              ref={policyInput}
+              type="file"
+              accept="application/pdf,image/jpeg,image/png,image/webp,.pdf"
+              aria-label="Policy file"
+              className="sr-only"
+              tabIndex={-1}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) readPolicy(file);
+                e.target.value = "";
+              }}
+            />
+          </div>
+        </section>
       </div>
 
       {error ? (
@@ -440,10 +548,28 @@ export function IntakeWorkspace({
                 <p className="font-semibold">
                   {result.source === "ai" ? "Review the extracted lead" : "Basic extraction"}
                   <span className="ml-2 font-normal text-muted-foreground">
-                    {result.from === "card" ? "from the visiting card" : result.from === "whatsapp" ? "from WhatsApp" : "from your notes"}. Nothing is saved until you press Save lead.
+                    {result.from === "card"
+                      ? "from the visiting card"
+                      : result.from === "whatsapp"
+                        ? "from WhatsApp"
+                        : result.from === "policy"
+                          ? `from the policy${result.fileName ? ` "${result.fileName}"` : ""}`
+                          : "from your notes"}
+                    . Nothing is saved until you press Save lead.
                   </span>
                 </p>
                 {result.notice ? <p className="text-amber-800">{result.notice}</p> : null}
+                {result.notices?.map((notice) => (
+                  <p key={notice} className="text-amber-800">
+                    {notice}
+                  </p>
+                ))}
+                {result.missing && result.missing.length > 0 ? (
+                  <p className="flex items-start gap-1.5 font-medium text-amber-800" data-testid="policy-missing">
+                    <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                    Not in the policy, check and fill in: {result.missing.map((m) => m.label).join(", ")}.
+                  </p>
+                ) : null}
                 {result.dropped.length > 0 ? (
                   <p className="text-muted-foreground">
                     Left out: {result.dropped.join("; ")}.
@@ -463,6 +589,7 @@ export function IntakeWorkspace({
               currentUserId={currentUserId}
               isAdmin={isAdmin}
               prefill={prefill ? { ...groupPrefill, ...prefill } : groupPrefill}
+              flags={flags}
               onCancel={onCancel}
               card={result.cardPath && result.previewUrl ? { path: result.cardPath, previewUrl: result.previewUrl } : undefined}
             />

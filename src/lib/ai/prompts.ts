@@ -114,6 +114,27 @@ export function policyDocumentPrompt(): string {
 - Never guess. Leave a field "" when the document does not show it clearly.`;
 }
 
+/** Reading an older policy document to start a new lead from it (Add lead > Policy document). */
+export function policyLeadPrompt(today: string): string {
+  return `You are reading an insurance policy document (schedule, certificate or renewal notice, possibly scanned and several pages long) for CapitUp India, an insurance broker. The team is adding this client as a lead, so extract what the document says about the policy and the insured.
+${dateContext(today)}
+
+Rules:
+- insured_name: the insured / proposer / policyholder exactly as printed (a company, or a person for retail cover). Not the insurer, not the broker.
+- business_type: "Corporate" when the insured is a company, firm or institution or the policy is a group policy; "Retail" for an individual, a family or a personal vehicle.
+- insurer: the insurance company that issued the policy.
+- policy_number: exactly as printed.
+- policy_product: exactly one of ${PRODUCTS}. Group health, GMC, mediclaim and group personal accident are Health; group term life is Life; workmen's compensation and other liability covers are Liability; fire, burglary and property packages are Fire or Property; vehicle policies are Motor. Use "Not Specified" when unclear.
+- cover_type: for group or commercial covers, one of GMC, GPA, GTL, WC, CGL, D&O, PI, Cyber when the document is that cover; otherwise "".
+- policy_start_date and policy_end_date: the period of insurance, as YYYY-MM-DD. Indian documents write dates day first (05/11/2026 is 5 November 2026).
+- premium: the total premium payable including GST; sum_insured: the cover amount; lives_covered: employees, members or lives insured. Digits only, no commas or currency.
+- intermediary: the broker or agent printed on the policy (often under "Intermediary" or "Agent/Broker name"); "" if none.
+- contact_*: a contact person, phone and email of the insured as printed. Never use the insurer's or broker's helpline, toll-free number, branch or email as the client's contact.
+- address: the insured's address, not the insurer's office.
+- other_details: other facts useful to a sales agent (vehicle registration and model, members and their ages, NCB, previous policy number), one per line.
+- Never guess or invent. Leave a field "" when the document does not show it clearly.`;
+}
+
 /** Task Grid: a short catch-up on a task's thread for whoever opens it. */
 export function taskSummaryPrompt(): string {
   return [

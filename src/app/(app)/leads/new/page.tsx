@@ -38,8 +38,8 @@ export default async function NewLeadPage({ searchParams }: PageProps<"/leads/ne
         title="Add lead"
         description={
           admin
-            ? "Let AI read notes, dictation or a visiting card, or fill the form yourself, and choose who works it. You review every field before it is saved."
-            : "Let AI read notes, dictation or a visiting card, or fill the form yourself. Existing companies are flagged so you don't chase someone else's account."
+            ? "Let AI read notes, dictation, a visiting card or an older policy, or fill the form yourself, and choose who works it. You review every field before it is saved."
+            : "Let AI read notes, dictation, a visiting card or an older policy, or fill the form yourself. Existing companies are flagged so you don't chase someone else's account."
         }
       />
       <IntakeWorkspace

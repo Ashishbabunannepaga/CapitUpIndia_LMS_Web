@@ -1,0 +1,21 @@
+{
+  "insured_name": "MR. S V R PRASADA RAO",
+  "business_type": "Retail",
+  "insurer": "Sample Health Insurance Ltd",
+  "policy_number": "11223344",
+  "policy_product": "Health",
+  "cover_type": "",
+  "plan_name": "Family Floater Gold",
+  "policy_start_date": "2024-12-01",
+  "policy_end_date": "2025-11-30",
+  "premium": "28,450",
+  "sum_insured": "1000000",
+  "lives_covered": "4",
+  "intermediary": "Sharma Insurance Agency",
+  "contact_name": "",
+  "contact_designation": "",
+  "contact_phone": "09440012345",
+  "contact_email": "svr.prasada@mail.test",
+  "address": "Plot 12, Sample Colony, Hyderabad 500032",
+  "other_details": "Members: Self 52, Spouse 48, Son 20, Daughter 17"
+}

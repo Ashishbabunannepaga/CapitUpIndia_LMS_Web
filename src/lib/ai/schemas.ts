@@ -89,6 +89,61 @@ export const policySchema = {
   },
 };
 
+/**
+ * A policy document read to start a new lead (Add lead > Policy document):
+ * the policy's own details plus the insured's contact details printed on it.
+ * src/lib/ai/policy-lead.ts cleans it and maps it to the lead form.
+ */
+export const policyLeadSchema = {
+  name: "policy_lead",
+  schema: {
+    type: "object",
+    properties: {
+      insured_name: text("The insured / proposer / policyholder exactly as printed: the company, or the person for a retail policy"),
+      business_type: { type: "string", enum: [...BUSINESS_TYPES] },
+      insurer: text("The insurance company that issued the policy, or empty"),
+      policy_number: text("The policy number exactly as printed, or empty"),
+      policy_product: { type: "string", enum: [...POLICY_PRODUCTS] },
+      cover_type: text("Group cover code if it is one of GMC, GPA, GTL, WC, CGL, D&O, PI, Cyber; otherwise empty"),
+      plan_name: text("The plan or product name as printed, or empty"),
+      policy_start_date: text("Period of insurance from, YYYY-MM-DD, or empty"),
+      policy_end_date: text("Period of insurance to (expiry), YYYY-MM-DD, or empty"),
+      premium: text("Total premium payable including taxes, digits only, or empty"),
+      sum_insured: text("Sum insured / cover amount, digits only, or empty"),
+      lives_covered: text("Number of employees, members or lives covered, digits only, or empty"),
+      intermediary: text("The broker or agent (intermediary) named on the policy, or empty"),
+      contact_name: text("Contact person printed on the policy (the proposer for retail), or empty"),
+      contact_designation: text("That person's printed designation, or empty"),
+      contact_phone: text("Their phone or mobile number as printed, or empty"),
+      contact_email: text("Their email as printed, or empty"),
+      address: text("The insured's postal address on one line, or empty"),
+      other_details: text("Other useful facts printed on it (vehicle registration and model, members covered, previous policy number), one per line, or empty"),
+    },
+    required: [
+      "insured_name",
+      "business_type",
+      "insurer",
+      "policy_number",
+      "policy_product",
+      "cover_type",
+      "plan_name",
+      "policy_start_date",
+      "policy_end_date",
+      "premium",
+      "sum_insured",
+      "lives_covered",
+      "intermediary",
+      "contact_name",
+      "contact_designation",
+      "contact_phone",
+      "contact_email",
+      "address",
+      "other_details",
+    ],
+    additionalProperties: false,
+  },
+};
+
 /** Task Grid copilot drafts (strict: every field required, "" for not given). */
 export const taskDraftsSchema = {
   name: "task_drafts",
