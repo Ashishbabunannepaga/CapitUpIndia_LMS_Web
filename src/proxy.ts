@@ -39,7 +39,9 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    // Everything except Next.js internals and static files.
-    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
+    // Everything except Next.js internals, static files and the policy
+    // upload. The proxy buffers request bodies (10 MB by default) and would
+    // cut a large policy file short; that route checks the session itself.
+    "/((?!_next/static|_next/image|favicon.ico|leads/[0-9]+/policy/upload$|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
   ],
 };

@@ -10,7 +10,6 @@ import {
   discardPolicyUpload,
   recheckPolicy,
   resumePolicyReview,
-  uploadPolicy,
   type PolicyReviewResult,
 } from "@/app/(app)/leads/policy-actions";
 import { Button } from "@/components/ui/button";
@@ -18,7 +17,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { CheckResult, PolicyCheck } from "@/lib/policy-check";
 import { safeAction } from "@/lib/safe-action";
-import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from "@/lib/upload-limits";
+import { formatBytes, savedPercent, type CompressionResult } from "@/lib/compress/types";
+import { uploadPolicyDocument, type UploadStage } from "@/lib/policy-upload-client";
+import { MAX_POLICY_UPLOAD_LABEL } from "@/lib/upload-limits";
 import { cn } from "@/lib/utils";
 
 type Review = Extract<PolicyReviewResult, { ok: true }>;
@@ -26,7 +27,11 @@ type Review = Extract<PolicyReviewResult, { ok: true }>;
 const RESULT_STYLES: Record<CheckResult, { icon: typeof CheckCircle2; text: string; label: string }> = {
   match: { icon: CheckCircle2, text: "text-success", label: "Match" },
   differs: { icon: AlertTriangle, text: "text-urgent", label: "Differs" },
-  missing: { icon: CircleHelp, text: "text-muted-foreground", label: "Not on policy" },
+  missing: {
+    icon: CircleHelp,
+    text: "text-muted-foreground",
+    label: "Not on policy",
+  },
 };
 
 function ValueFields({ values, prefix, oneTime }: { values: Review["values"] | null; prefix: string; oneTime: boolean }) {
@@ -39,8 +44,7 @@ function ValueFields({ values, prefix, oneTime }: { values: Review["values"] | n
       </div>
       <div className="space-y-1.5">
         <Label htmlFor={`${prefix}-end`}>
-          Policy end date{" "}
-          <span className="font-normal text-muted-foreground">{oneTime ? "(no renewal)" : "(next renewal)"}</span>
+          Policy end date <span className="font-normal text-muted-foreground">{oneTime ? "(no renewal)" : "(next renewal)"}</span>
         </Label>
         <Input id={`${prefix}-end`} name="policy_end_date" type="date" defaultValue={v?.policy_end_date ?? ""} />
       </div>
@@ -113,6 +117,30 @@ export function PolicyChecks({ checks }: { checks: PolicyCheck[] }) {
  * agent knows), review what was read against the lead, then confirm to make
  * it Closed Won. Closing without the file leaves it Closed Awaiting Policy.
  */
+function StageLine({ stage }: { stage: UploadStage }) {
+  return (
+    <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
+      <Loader2 className="size-3.5 animate-spin" />
+      {stage.step === "compressing"
+        ? stage.total > 0
+          ? `Compressing… ${stage.done} of ${stage.total} pictures`
+          : "Compressing…"
+        : `Uploading ${formatBytes(stage.bytes)}…`}
+    </p>
+  );
+}
+
+/** What compression did to the file, shown after the upload. */
+export function CompressionNote({ result }: { result: CompressionResult }) {
+  return (
+    <p className="text-xs text-muted-foreground" data-testid="compression-note">
+      {result.compressed
+        ? `Compressed ${formatBytes(result.originalBytes)} → ${formatBytes(result.finalBytes)} (saved ${savedPercent(result.originalBytes, result.finalBytes)}%). ${result.detail}`
+        : `${formatBytes(result.originalBytes)}. ${result.detail}`}
+    </p>
+  );
+}
+
 export function PolicyCloseDialog({
   open,
   leadId,
@@ -138,6 +166,8 @@ export function PolicyCloseDialog({
   const [done, setDone] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
   const [resumed, setResumed] = useState(false);
+  const [stage, setStage] = useState<UploadStage | null>(null);
+  const [compression, setCompression] = useState<CompressionResult | null>(null);
 
   if (open && resumeCycleId && !resumed && !review) {
     setResumed(true);
@@ -153,6 +183,8 @@ export function PolicyCloseDialog({
     setError(null);
     setDone(null);
     setResumed(false);
+    setStage(null);
+    setCompression(null);
     onClose();
   };
 
@@ -212,6 +244,7 @@ export function PolicyCloseDialog({
               {review.notice ? (
                 <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">{review.notice}</p>
               ) : null}
+              {compression ? <CompressionNote result={compression} /> : null}
               <PolicyChecks checks={review.checks} />
               <ValueFields values={review.values} prefix={`policy-${review.cycleId}`} oneTime={review.oneTime} />
               {differs ? (
@@ -240,7 +273,11 @@ export function PolicyCloseDialog({
                       setError(null);
                       startTransition(async () => {
                         const result = await safeAction(() => recheckPolicy(review.cycleId, formData));
-                        if (result.ok) setReview({ ...(result as Review), notice: review.notice });
+                        if (result.ok)
+                          setReview({
+                            ...(result as Review),
+                            notice: review.notice,
+                          });
                         else setError(result.error);
                       });
                     }}
@@ -285,21 +322,34 @@ export function PolicyCloseDialog({
                   setError("Choose the policy file (PDF or photo).");
                   return;
                 }
-                if (file.size > MAX_UPLOAD_BYTES) {
-                  setError(`The policy file is larger than ${MAX_UPLOAD_LABEL}.`);
-                  return;
+                const values: Record<string, string> = {};
+                for (const key of ["policy_start_date", "policy_end_date", "premium", "sum_insured", "insurer", "policy_number"]) {
+                  const value = formData.get(key);
+                  if (typeof value === "string") values[key] = value;
                 }
                 setError(null);
+                setCompression(null);
                 startTransition(async () => {
-                  const result = await safeAction(() => uploadPolicy(leadId, formData));
-                  if (result.ok) setReview(result as Review);
-                  else setError(result.error);
+                  const outcome = await uploadPolicyDocument(leadId, file, values, {
+                    compress: formData.get("compress") === "on",
+                    onStage: setStage,
+                  }).catch(() => ({
+                    result: {
+                      ok: false as const,
+                      error: "The file couldn't be read. Choose it again.",
+                    },
+                    compression: null,
+                  }));
+                  setStage(null);
+                  setCompression(outcome.compression);
+                  if (outcome.result.ok) setReview(outcome.result as Review);
+                  else setError(outcome.result.error);
                 });
               }}
             >
               <div className="space-y-1.5">
                 <Label htmlFor={`policy-file-${leadId}`}>
-                  Policy document <span className="font-normal text-muted-foreground">(PDF or photo, up to {MAX_UPLOAD_LABEL})</span>
+                  Policy document <span className="font-normal text-muted-foreground">(PDF or photo, up to {MAX_POLICY_UPLOAD_LABEL})</span>
                 </Label>
                 <Input
                   id={`policy-file-${leadId}`}
@@ -308,6 +358,15 @@ export function PolicyCloseDialog({
                   accept="application/pdf,image/jpeg,image/png,image/webp"
                   capture="environment"
                 />
+                <label className="flex items-start gap-2 text-xs text-muted-foreground">
+                  <input type="checkbox" name="compress" defaultChecked className="mt-0.5 accent-primary" />
+                  <span>
+                    Compress before upload (recommended). Scans and photos are kept at print quality (200 DPI); text is not touched. Small
+                    files go up as they are.
+                  </span>
+                </label>
+                {stage ? <StageLine stage={stage} /> : null}
+                {!stage && compression && error ? <CompressionNote result={compression} /> : null}
               </div>
               <div>
                 <p className="mb-2 text-xs text-muted-foreground">
