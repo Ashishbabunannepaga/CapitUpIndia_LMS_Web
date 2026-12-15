@@ -98,7 +98,8 @@ test("the panel says when AI is off, and the route answers plainly", async ({ pa
 test("an uploaded group policy fills the lead form, flags what's missing, and saves", async ({ page }) => {
   await signIn(page, "amit");
   await page.goto("/leads/new");
-  const reading = { ...fixture("corporate-gmc"), insured_name: "M/S. POLICYSCAN TEXTILES PVT LTD", contact_email: "" };
+  // A phone no other spec uses, so the contact isn't flagged as already on another lead.
+  const reading = { ...fixture("corporate-gmc"), insured_name: "M/S. POLICYSCAN TEXTILES PVT LTD", contact_phone: "+91 73388 41290 / 080-41234567", contact_email: "" };
   const seen = await answerWith(page, reading, "Policyscan GMC 2026.pdf");
   await upload(page, "Policyscan GMC 2026.pdf");
 
@@ -118,7 +119,7 @@ test("an uploaded group policy fills the lead form, flags what's missing, and sa
   await expect(page.locator("#policy_number")).toHaveValue("EGI/GMC/2026/004512");
   await expect(page.locator("#poc_name")).toHaveValue("Rajesh Kumar");
   await expect(page.locator("#poc_designation")).toHaveValue("HR Manager");
-  await expect(page.locator("#poc_contact_number")).toHaveValue("9845012345");
+  await expect(page.locator("#poc_contact_number")).toHaveValue("7338841290");
   await expect(page.locator("#notes")).toHaveValue(/Sum insured: ₹3,00,00,000\nLives covered: 118/);
   await expect(page.getByText("Address (from the card or policy)")).toBeVisible();
 
@@ -149,7 +150,7 @@ test("an uploaded group policy fills the lead form, flags what's missing, and sa
     insurer_name: "Example General Insurance Co. Ltd.",
     policy_number: "EGI/GMC/2026/004512",
     poc_name: "Rajesh Kumar",
-    poc_contact_number: "9845012345",
+    poc_contact_number: "7338841290",
     address: "4th Floor, Example Tech Park, Whitefield, Bengaluru 560066",
   });
   expect(String(row?.notes)).toContain('From policy document "Policyscan GMC 2026.pdf":');
@@ -160,7 +161,7 @@ test("a policy for a company already in the LMS shows the duplicate warning befo
   await retrying(() => createLead(db.ctx, neha, { client_name: "Policyscan Agro Foods Pvt Ltd", business_type: "Corporate", status: "Quoted" }));
   await signIn(page, "amit");
   await page.goto("/leads/new");
-  await answerWith(page, { ...fixture("corporate-gmc"), insured_name: "POLICYSCAN AGRO FOODS PRIVATE LIMITED" }, "agro.pdf");
+  await answerWith(page, { ...fixture("corporate-gmc"), insured_name: "POLICYSCAN AGRO FOODS PRIVATE LIMITED", contact_phone: "7338841291", contact_email: "agro@policyscan.test" }, "agro.pdf");
   await upload(page, "agro.pdf");
   await expect(page.getByLabel("Client or company name")).toHaveValue("Policyscan Agro Foods Private Limited");
   const warning = page.getByRole("alert").filter({ hasText: "already in the CRM" });
@@ -178,7 +179,7 @@ test("a policy for a company already in the LMS shows the duplicate warning befo
 test("an expired retail policy from another broker becomes a Rollover with next year's date", async ({ page }) => {
   await signIn(page, "amit");
   await page.goto("/leads/new");
-  await answerWith(page, { ...fixture("retail-health-expired"), insured_name: "MR. POLICYSCAN RAVI KUMAR" }, "ravi.pdf");
+  await answerWith(page, { ...fixture("retail-health-expired"), insured_name: "MR. POLICYSCAN RAVI KUMAR", contact_phone: "7338841292", contact_email: "ravi@policyscan.test" }, "ravi.pdf");
   await upload(page, "ravi.pdf");
   await expect(page.getByLabel("Client or company name")).toHaveValue("Policyscan Ravi Kumar");
   await expect(page.locator("#business_type")).toHaveValue("Retail");
@@ -201,6 +202,58 @@ test("a file that isn't a PDF or photo is refused in the browser", async ({ page
     return route.abort();
   });
   await page.getByLabel("Policy file").setInputFiles({ name: "notes.docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", buffer: Buffer.from("PK") });
-  await expect(page.getByRole("alert").filter({ hasText: "Use a PDF" })).toHaveText("Use a PDF or a JPEG, PNG or WebP photo of the policy.");
+  await expect(page.getByRole("alert").filter({ hasText: "Use a PDF" })).toContainText("Use a PDF or a JPEG, PNG or WebP photo of the policy.");
   expect(called).toBe(false);
+});
+
+test("a file over the 12 MB read limit is refused in the browser, with a way to add it by hand", async ({ page }) => {
+  test.setTimeout(90_000);
+  await signIn(page, "amit");
+  await page.goto("/leads/new");
+  let called = false;
+  await page.route("**/intake/policy", (route) => {
+    called = true;
+    return route.abort();
+  });
+  // Random bytes behind a PDF header: nothing to compress, so it stays over the limit.
+  const big = Buffer.concat([Buffer.from("%PDF-1.7\n"), Buffer.from(crypto.getRandomValues(new Uint8Array(65_536)).buffer)]);
+  const file = Buffer.concat(Array.from({ length: 200 }, () => big));
+  expect(file.length).toBeGreaterThan(12 * 1024 * 1024);
+  await page.getByLabel("Policy file").setInputFiles({ name: "huge scan.pdf", mimeType: "application/pdf", buffer: file });
+  const alert = page.getByRole("alert").filter({ hasText: "too large to read automatically" });
+  await expect(alert).toBeVisible({ timeout: 60_000 });
+  expect(called).toBe(false);
+  await alert.getByRole("button", { name: "Add manually instead" }).click();
+  await expect(page.getByRole("tab", { name: "Add manually" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByLabel("Client or company name")).toHaveValue("");
+});
+
+test("when a second policy can't be read, the form already being checked keeps what was typed, and nothing is saved", async ({ page }) => {
+  await signIn(page, "amit");
+  await page.goto("/leads/new");
+  const before = await queryFirst<{ n: number }>(db, "select count(*) n from leads where client_name like 'Policyscan%'");
+  await answerWith(page, { ...fixture("motor"), insured_name: "POLICYSCAN MEENA IYER", contact_phone: "7338841293" }, "first.pdf");
+  await upload(page, "first.pdf");
+  await expect(page.getByLabel("Client or company name")).toHaveValue("Policyscan Meena Iyer");
+  await page.locator("#poc_email_id").fill("meena@policyscan.test");
+  await page.locator("#notes").fill("Typed by the agent before the next upload");
+
+  // The next file fails the way the server reports it (AI busy, unreadable, locked...).
+  await page.unroute("**/intake/policy");
+  await page.route("**/intake/policy", (route) =>
+    route.fulfill({ json: { ok: false, error: "The AI couldn't read this file (it may be blank, too blurred or damaged). Try a clearer copy, or add the lead manually." } }),
+  );
+  await upload(page, "second.pdf");
+  await expect(page.getByRole("alert").filter({ hasText: "couldn't read this file" })).toBeVisible();
+  await expect(page.getByLabel("Client or company name")).toHaveValue("Policyscan Meena Iyer");
+  await expect(page.locator("#poc_email_id")).toHaveValue("meena@policyscan.test");
+  await expect(page.locator("#notes")).toHaveValue("Typed by the agent before the next upload");
+
+  // The real route failing (no AI key on this Worker) saves nothing either.
+  await page.unroute("**/intake/policy");
+  await upload(page, "third.pdf");
+  await expect(page.getByRole("alert").filter({ hasText: "AI is not configured" })).toBeVisible();
+  await expect(page.locator("#notes")).toHaveValue("Typed by the agent before the next upload");
+  const after = await queryFirst<{ n: number }>(db, "select count(*) n from leads where client_name like 'Policyscan%'");
+  expect(after?.n).toBe(before?.n);
 });

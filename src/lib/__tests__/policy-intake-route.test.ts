@@ -195,3 +195,97 @@ describe("POST /intake/policy", () => {
     expect(body.lead.notes).toContain('From policy document "scriptpolicy.pdf":');
   });
 });
+
+// When AI can't fill the form, the agent gets a clear message and can still
+// add the lead by hand. The route never stores or saves anything: the session's
+// data context here is an empty object, so any database or storage call would throw.
+describe("POST /intake/policy when AI can't fill the form", () => {
+  const fail = (status: number, message = "boom") => new Response(JSON.stringify({ error: { message } }), { status });
+  const cutOff = (content: string) =>
+    new Response(JSON.stringify({ choices: [{ message: { content }, finish_reason: "length" }], usage: { prompt_tokens: 10, completion_tokens: 1500 } }), {
+      status: 200,
+    });
+
+  /** A PDF that needs a password to open (made up; only its trailer matters here). */
+  const lockedPdf = () =>
+    new TextEncoder().encode("%PDF-1.6\n1 0 obj << /Filter /Standard /V 2 /R 3 >> endobj\ntrailer << /Root 2 0 R /Encrypt 1 0 R >>\n%%EOF");
+
+  async function errorFor(body: Uint8Array) {
+    const { POST } = await route();
+    const res = await POST(post(body));
+    expect(res.status).toBe(200);
+    return (await res.json()) as Reply;
+  }
+
+  it("the API failing on every model", async () => {
+    fetchMock.mockResolvedValue(fail(500));
+    const body = await errorFor(await policyPdf());
+    expect(body).toEqual({ ok: false, error: expect.stringMatching(/couldn't read this file.*add the lead manually/) });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("the API timing out", async () => {
+    fetchMock.mockRejectedValue(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
+    const body = await errorFor(await policyPdf());
+    expect(body.ok).toBe(false);
+    expect(body.error).toMatch(/add the lead manually/);
+  });
+
+  it("the API busy (rate limited) and the account out of credit", async () => {
+    fetchMock.mockResolvedValue(fail(429, "Rate limit reached"));
+    expect((await errorFor(await policyPdf())).error).toBe("The AI service is busy right now. Try again shortly. You can still add the lead manually.");
+    fetchMock.mockReset();
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ error: { code: "insufficient_quota", message: "quota" } }), { status: 429 }));
+    expect((await errorFor(await policyPdf())).error).toMatch(/out of credit.*add the lead manually/);
+  });
+
+  it("invalid JSON from both models", async () => {
+    fetchMock.mockResolvedValueOnce(answer('{"insured_name": "Renee Sys')).mockResolvedValueOnce(answer("not json at all"));
+    const body = await errorFor(await policyPdf());
+    expect(body.error).toMatch(/couldn't read this file.*add the lead manually/);
+  });
+
+  it("an answer cut off mid-way is not used", async () => {
+    fetchMock.mockResolvedValueOnce(cutOff(fixture("motor"))).mockResolvedValueOnce(cutOff(fixture("motor")));
+    expect((await errorFor(await policyPdf())).ok).toBe(false);
+  });
+
+  it("partial JSON (fields missing) fills what it has and flags the rest", async () => {
+    fetchMock.mockResolvedValueOnce(answer(JSON.stringify({ insured_name: "Partial Reading Pvt Ltd", insurer: "Example General" })));
+    const body = (await errorFor(await policyPdf())) as Reply & { missing: { field: string }[] };
+    expect(body.ok).toBe(true);
+    expect(body.lead).toMatchObject({ client_name: "Partial Reading Pvt Ltd", renewal_date: "", poc_contact_number: "" });
+    expect(body.missing.map((m) => m.field)).toEqual(
+      expect.arrayContaining(["policy_product", "renewal_date", "premium_inr", "policy_number", "poc_name", "poc_contact_number", "poc_email_id"]),
+    );
+  });
+
+  it("a blank or unreadable scan", async () => {
+    fetchMock.mockResolvedValueOnce(answer(JSON.stringify({ ...JSON.parse(fixture("sparse")), insured_name: "", insurer: "", policy_number: "" })));
+    expect((await errorFor(PNG)).error).toMatch(/doesn't look like an insurance policy.*clearer copy, or add the lead manually/);
+  });
+
+  it("a password-protected PDF the model can't open", async () => {
+    fetchMock.mockResolvedValue(fail(400, "Could not parse the PDF"));
+    expect((await errorFor(lockedPdf())).error).toMatch(/password-protected.*add the lead manually/);
+  });
+
+  it("a password-protected PDF the model answers blank for", async () => {
+    fetchMock.mockResolvedValueOnce(answer(JSON.stringify({ ...JSON.parse(fixture("sparse")), insured_name: "", insurer: "", policy_number: "" })));
+    expect((await errorFor(lockedPdf())).error).toMatch(/password-protected/);
+  });
+
+  it("an owner-password PDF that reads fine is used as normal", async () => {
+    fetchMock.mockResolvedValueOnce(answer(fixture("motor")));
+    expect((await errorFor(lockedPdf())).ok).toBe(true);
+  });
+});
+
+describe("isEncryptedPdf", () => {
+  it("finds /Encrypt only in PDFs", async () => {
+    const { isEncryptedPdf } = await import("@/app/(app)/intake/policy-intake");
+    expect(isEncryptedPdf(await policyPdf())).toBe(false);
+    expect(isEncryptedPdf(new TextEncoder().encode("%PDF-1.4 trailer << /Encrypt 3 0 R >>"))).toBe(true);
+    expect(isEncryptedPdf(new TextEncoder().encode("/Encrypt but not a PDF"))).toBe(false);
+  });
+});
