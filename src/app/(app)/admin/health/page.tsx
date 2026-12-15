@@ -8,7 +8,7 @@ import { PageHeader } from "@/components/app-shell/page-header";
 import { requireTech } from "@/lib/auth";
 import { formatDateTime, nowMs } from "@/lib/dates";
 import { cn } from "@/lib/utils";
-import { CHECK_EVERY_MINUTES, getHealthSummary, type HealthStats } from "@/server/data/monitoring";
+import { CHECK_EVERY_MINUTES, checkWasUp, getHealthSummary, type HealthStats } from "@/server/data/monitoring";
 import { configuredChannels, healthUrl } from "@/server/monitoring/alerts";
 
 export const metadata: Metadata = { title: "System health" };
@@ -27,7 +27,7 @@ function uptimeText(s: HealthStats): string {
 function uptimeHint(s: HealthStats): string {
   if (s.uptime == null) return "No checks yet";
   const missed = s.expected - s.checks;
-  return `${s.ok} of ${s.expected} checks passed${missed > 0 ? `, ${missed} missed` : ""}`;
+  return `Site and database answered ${s.ok} of ${s.expected} checks${missed > 0 ? `, ${missed} missed` : ""}`;
 }
 
 // The admin layout already requires an admin; the data function checks again.
@@ -42,8 +42,10 @@ export default async function SystemHealthPage() {
   const minutesSince = last ? Math.round((now - Date.parse(last.checked_at)) / 60_000) : null;
   // Two missed checks in a row: the cron is not running (Worker down or failing).
   const stale = minutesSince != null && minutesSince > CHECK_EVERY_MINUTES * 2 + 1;
-  const status = !last ? "No checks yet" : stale ? "Not checking" : summary.incident.open ? "Problem" : "Healthy";
-  const statusTone = !last ? "default" : stale || summary.incident.open ? "urgent" : "success";
+  // Down means the site or the database did not answer; errors alone leave it up.
+  const down = last ? !checkWasUp(last) : false;
+  const status = !last ? "No checks yet" : stale ? "Not checking" : down ? "Down" : summary.incident.open ? "Up, with errors" : "Healthy";
+  const statusTone = !last ? "default" : stale || down || summary.incident.open ? "urgent" : "success";
   const errors24 = summary.day.errors.server + summary.day.errors.job + summary.day.errors.browser;
 
   return (
@@ -51,7 +53,7 @@ export default async function SystemHealthPage() {
       <PageHeader
         eyebrow="Admin"
         title="System health"
-        description={`The app checks itself every ${CHECK_EVERY_MINUTES} minutes and alerts you when something breaks.`}
+        description={`The app checks itself every ${CHECK_EVERY_MINUTES} minutes and alerts you when something breaks. Uptime counts only whether the site and database answer; errors are counted separately.`}
         actions={<TestAlertButton />}
       />
 
@@ -59,7 +61,7 @@ export default async function SystemHealthPage() {
         <div role="alert" className="mb-6 flex items-start gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" />
           <div>
-            <p className="font-medium">Problem since {summary.incident.since ? formatDateTime(summary.incident.since) : "recently"}</p>
+            <p className="font-medium">{down ? "Down" : "Errors"} since {summary.incident.since ? formatDateTime(summary.incident.since) : "recently"}</p>
             <ul className="mt-1 list-disc pl-4">
               {summary.incident.problems.map((p) => (
                 <li key={p}>{p}</li>
@@ -121,23 +123,37 @@ export default async function SystemHealthPage() {
                     <tr>
                       <th className="px-5 py-2 font-medium">Time</th>
                       <th className="px-2 py-2 font-medium">Result</th>
-                      <th className="px-2 py-2 text-right font-medium">Site</th>
+                      <th className="px-2 py-2 text-right font-medium">Errors</th>
+                      <th className="px-2 py-2 text-right font-medium" title="Total time, and in brackets the part spent inside the app">
+                        Site (app)
+                      </th>
                       <th className="px-5 py-2 text-right font-medium">Database</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y">
-                    {summary.recent_checks.map((c) => (
-                      <tr key={c.id} title={c.problem ?? undefined}>
-                        <td className="px-5 py-2 tabular-nums">{formatDateTime(c.checked_at)}</td>
-                        <td className="px-2 py-2">
-                          <span className={c.ok ? "text-success" : "font-medium text-destructive"}>{c.ok ? "OK" : "Problem"}</span>
-                        </td>
-                        <td className="px-2 py-2 text-right tabular-nums">
-                          {c.site_status == null ? "-" : c.site_status === 0 ? "no answer" : `${c.site_status}, ${c.site_ms} ms`}
-                        </td>
-                        <td className="px-5 py-2 text-right tabular-nums">{c.db_ok ? `${c.db_ms} ms` : "down"}</td>
-                      </tr>
-                    ))}
+                    {summary.recent_checks.map((c) => {
+                      const up = checkWasUp(c);
+                      const errors = c.server_errors + c.job_errors + c.browser_errors;
+                      return (
+                        <tr key={c.id} title={c.problem ?? undefined}>
+                          <td className="px-5 py-2 tabular-nums">{formatDateTime(c.checked_at)}</td>
+                          <td className="px-2 py-2">
+                            <span className={up ? "text-success" : "font-medium text-destructive"}>{up ? "Up" : "Down"}</span>
+                          </td>
+                          <td className={cn("px-2 py-2 text-right tabular-nums", errors ? "font-medium text-amber-700" : "text-muted-foreground")}>
+                            {errors}
+                          </td>
+                          <td className="px-2 py-2 text-right tabular-nums">
+                            {c.site_status == null
+                              ? "-"
+                              : c.site_status === 0
+                                ? "no answer"
+                                : `${c.site_status}, ${c.site_ms} ms${c.app_ms == null ? "" : ` (${c.app_ms})`}`}
+                          </td>
+                          <td className="px-5 py-2 text-right tabular-nums">{c.db_ok ? `${c.db_ms} ms` : "down"}</td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

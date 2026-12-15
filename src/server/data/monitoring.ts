@@ -13,7 +13,10 @@ import type { DataContext } from "./context";
 //      (retried once), and
 //   3. counts the server errors, failed background jobs and browser crashes
 //      recorded since the last check (recordAppError).
-// Each run writes one health_checks row. When something is wrong it alerts
+// Each run writes one health_checks row. Uptime counts only steps 1 and 2:
+// a check is "up" when the database and the site both answer. Errors from
+// step 3 are counted on the same row but never make a check "down"; they
+// still raise an alert. When something is wrong it alerts
 // (phone push / webhook via the AlertSender, plus every admin's bell) once,
 // reminds every REMIND_EVERY_MINUTES while it lasts, and says when it clears.
 // A Worker that is completely down cannot run its own cron, so an outside
@@ -51,7 +54,14 @@ export type Alert = {
 };
 export type AlertSender = (alert: Alert) => Promise<void>;
 
-export type SiteResult = { status: number; ms: number; ok: boolean; error?: string };
+export type SiteResult = {
+  status: number;
+  ms: number;
+  ok: boolean;
+  error?: string;
+  /** Time spent inside the Worker, from the answer's Server-Timing "app" entry; the rest of ms is network. */
+  appMs?: number | null;
+};
 export type SiteProbe = (url: string) => Promise<SiteResult>;
 
 export type Incident = {
@@ -61,6 +71,21 @@ export type Incident = {
   problems: string[];
 };
 const NO_INCIDENT: Incident = { open: false, since: null, last_alert_at: null, problems: [] };
+
+/**
+ * SQL for "this check was up". Rows written before uptime was split from
+ * errors (2026-12-15) stored ok = 0 when only an error was counted, so a row
+ * also counts as up when the database answered and the site was not the
+ * problem. The site problem is always listed first.
+ */
+const UP_SQL = sql`(${healthChecks.ok} = 1 or (${healthChecks.db_ok} = 1 and coalesce(${healthChecks.site_status} between 200 and 299, 1) and coalesce(${healthChecks.problem}, '') not like 'Site%'))`;
+
+/** The same rule as UP_SQL, for one row already loaded. */
+export function checkWasUp(c: Pick<typeof healthChecks.$inferSelect, "ok" | "db_ok" | "site_status" | "problem">): boolean {
+  if (c.ok) return true;
+  const siteOk = c.site_status == null || (c.site_status >= 200 && c.site_status < 300);
+  return c.db_ok && siteOk && !(c.problem ?? "").startsWith("Site");
+}
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const ago = (at: Date, minutes: number) => new Date(at.getTime() - minutes * MINUTE).toISOString();
@@ -113,9 +138,9 @@ export function decideAlert(prev: Incident, problems: string[], at: Date): { ale
         alert: {
           kind: "down",
           title: `CapitUp LMS: ${problems[0]}`.slice(0, 200),
-          body: `${problems.join("\n")}\n\nNoticed at ${istClock(now)} IST. Details: Admin > System health.`,
+          body: `${problems.join("\n")}\n\n${severe ? "" : "The site is up; this counts errors, it is not an outage.\n"}Noticed at ${istClock(now)} IST. Details: Admin > System health.`,
           priority: severe ? "urgent" : "high",
-          tags: ["rotating_light"],
+          tags: [severe ? "rotating_light" : "warning"],
         },
         next: { open: true, since: now, last_alert_at: now, problems },
       };
@@ -204,6 +229,7 @@ export type MonitorOptions = {
   sleep?: (ms: number) => Promise<void>;
 };
 
+/** ok: the site and database answered (uptime). problems: everything alerted on, errors included. */
 export type MonitorResult = { ok: boolean; problems: string[]; alert: Alert | null };
 
 /** One health check: probe, record, and alert if needed. Called by the cron. */
@@ -264,7 +290,8 @@ export async function runMonitor(ctx: MonitorContext, options: MonitorOptions, a
   const prev = await readIncident(ctx);
   const { alert, next } = decideAlert(prev, problems, at);
 
-  const ok = problems.length === 0;
+  // Up or down depends on the site and the database only; errors are counted, never "down".
+  const ok = !siteProblem;
   const keepFrom = ago(at, KEEP_DAYS * 24 * 60);
   await ctx.db.batch([
     ctx.db.insert(healthChecks).values({
@@ -274,16 +301,17 @@ export async function runMonitor(ctx: MonitorContext, options: MonitorOptions, a
       db_ms: db.ms,
       site_status: site ? site.status : null,
       site_ms: site ? site.ms : null,
+      app_ms: site?.appMs ?? null,
       server_errors: server,
       browser_errors: browser,
       job_errors: job,
-      problem: ok ? null : problems.join("\n").slice(0, 1000),
+      problem: problems.length ? problems.join("\n").slice(0, 1000) : null,
     }),
     ctx.db.delete(healthChecks).where(lt(healthChecks.checked_at, keepFrom)),
     ctx.db.delete(appErrors).where(lt(appErrors.created_at, keepFrom)),
     saveIncident(ctx, next),
   ]);
-  console.log(JSON.stringify({ event: "health_check", ok, db_ms: db.ms, site_status: site?.status, site_ms: site?.ms, server, job, browser }));
+  console.log(JSON.stringify({ event: "health_check", ok, db_ms: db.ms, site_status: site?.status, site_ms: site?.ms, app_ms: site?.appMs, server, job, browser }));
 
   if (alert) {
     await safeSend(options.send, alert);
@@ -300,6 +328,8 @@ export type HealthStats = {
   uptime: number | null;
   avg_site_ms: number | null;
   max_site_ms: number | null;
+  /** Of the average site time, how much was spent inside the Worker. Null before Server-Timing was recorded. */
+  avg_app_ms: number | null;
   errors: Record<AppErrorSource, number>;
 };
 
@@ -309,8 +339,9 @@ async function statsSince(ctx: MonitorContext, from: string, at: Date): Promise<
     ctx.db
       .select({
         total: count(),
-        ok: sql<number>`coalesce(sum(${healthChecks.ok}), 0)`,
+        ok: sql<number>`coalesce(sum(case when ${UP_SQL} then 1 else 0 end), 0)`,
         avg_site: sql<number | null>`avg(${healthChecks.site_ms})`,
+        avg_app: sql<number | null>`avg(${healthChecks.app_ms})`,
         max_site: sql<number | null>`max(${healthChecks.site_ms})`,
       })
       .from(healthChecks)
@@ -334,6 +365,7 @@ async function statsSince(ctx: MonitorContext, from: string, at: Date): Promise<
     uptime: expected ? Math.round((okCount / expected) * 1000) / 10 : null,
     avg_site_ms: checks?.avg_site == null ? null : Math.round(Number(checks.avg_site)),
     max_site_ms: checks?.max_site == null ? null : Number(checks.max_site),
+    avg_app_ms: checks?.avg_app == null ? null : Math.round(Number(checks.avg_app)),
     errors: { server: byErr("server"), browser: byErr("browser"), job: byErr("job") },
   };
 }
@@ -344,8 +376,12 @@ export async function sendDailySummary(ctx: MonitorContext, send: AlertSender, a
   const totalErrors = s.errors.server + s.errors.job + s.errors.browser;
   const missed = s.expected - s.checks;
   const lines = [
-    s.uptime == null ? "No health checks yet." : `Up ${s.uptime}% (${s.ok} of ${s.expected} checks passed${missed > 0 ? `, ${missed} missed` : ""}).`,
-    s.avg_site_ms == null ? null : `Health page answered in ${s.avg_site_ms} ms on average, slowest ${s.max_site_ms} ms.`,
+    s.uptime == null
+      ? "No health checks yet."
+      : `Up ${s.uptime}% (site and database answered ${s.ok} of ${s.expected} checks${missed > 0 ? `, ${missed} missed` : ""}).`,
+    s.avg_site_ms == null
+      ? null
+      : `Health page answered in ${s.avg_site_ms} ms on average${s.avg_app_ms == null ? "" : ` (${s.avg_app_ms} ms inside the app, the rest network)`}, slowest ${s.max_site_ms} ms.`,
     `Server errors: ${s.errors.server}. Failed background jobs: ${s.errors.job}. Browser crashes: ${s.errors.browser}.`,
   ].filter(Boolean);
   const healthy = s.uptime != null && s.uptime >= 99.5 && s.errors.server + s.errors.job === 0;

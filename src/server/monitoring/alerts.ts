@@ -104,9 +104,23 @@ export async function probeSite(url: string, fetcher: typeof fetch = fetch): Pro
     const ms = Date.now() - start;
     const body = (await response.json().catch(() => null)) as { status?: string } | null;
     const ok = response.ok && body?.status === "ok";
-    return { status: response.status, ms, ok, error: ok ? undefined : response.ok ? "unexpected answer" : `HTTP ${response.status}` };
+    const appMs = serverTiming(response.headers.get("server-timing"), "app");
+    return { status: response.status, ms, ok, appMs, error: ok ? undefined : response.ok ? "unexpected answer" : `HTTP ${response.status}` };
   } catch (error) {
     const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
     return { status: 0, ms: Date.now() - start, ok: false, error: timedOut ? "no answer within 10 s" : "could not connect" };
   }
+}
+
+/** Reads one entry's duration from a Server-Timing header: ("db;dur=1, app;dur=4", "app") -> 4. */
+export function serverTiming(header: string | null, name: string): number | null {
+  if (!header) return null;
+  for (const entry of header.split(",")) {
+    const [metric, ...params] = entry.split(";").map((part) => part.trim());
+    if (metric !== name) continue;
+    const dur = params.find((p) => p.startsWith("dur="));
+    const value = dur ? Number(dur.slice(4)) : NaN;
+    return Number.isFinite(value) ? Math.round(value) : null;
+  }
+  return null;
 }

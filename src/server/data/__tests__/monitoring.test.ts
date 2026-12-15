@@ -2,13 +2,17 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 
 vi.mock("server-only", () => ({}));
 
-import { alertSender, configuredChannels, healthUrl, probeSite } from "../../monitoring/alerts";
+import { onRequestError } from "../../../instrumentation";
+import { alertSender, configuredChannels, healthUrl, probeSite, serverTiming } from "../../monitoring/alerts";
+import { HEALTH_PATH, healthResponse } from "../../monitoring/health";
+import { describeRequestError, requestErrorScope, type RequestErrorScope } from "../../monitoring/request-errors";
 import { recordFailedRequest } from "../../../worker/errors";
 import { D1_BUSY_RETRY_MS, isD1ImportBusy, message as jobErrorText, runJob, runScheduled } from "../../../worker/scheduled";
 import { AccessDeniedError } from "../errors";
 import {
   BROWSER_ERROR_ALERT,
   ERRORS_PER_HOUR_CAP,
+  checkWasUp,
   decideAlert,
   getHealthSummary,
   recordAppError,
@@ -88,7 +92,11 @@ describe("decideAlert", () => {
   });
 
   it("uses high, not urgent, priority for errors while the site is up", () => {
-    expect(decideAlert(closed, ["2 server errors in the last 5 min"], T0).alert?.priority).toBe("high");
+    const alert = decideAlert(closed, ["2 server errors in the last 5 min"], T0).alert;
+    expect(alert?.priority).toBe("high");
+    expect(alert?.body).toContain("The site is up; this counts errors, it is not an outage.");
+    expect(alert?.tags).toEqual(["warning"]);
+    expect(decideAlert(closed, ["Site not loading (HTTP 502)"], T0).alert?.body).not.toContain("not an outage");
   });
 });
 
@@ -128,7 +136,7 @@ describe("runMonitor", () => {
     expect(sent).toEqual([]);
   });
 
-  it("alerts on server errors and failed jobs since the last check, with where they happened", async () => {
+  it("alerts on server errors and failed jobs since the last check, but the check stays up", async () => {
     const { sent, options } = harness();
     await recordAppError(w.ctx, { source: "server", path: "GET /leads/12?q=secret", status: 500 }, plus(-2));
     await recordAppError(w.ctx, { source: "job", path: "Renewal reminders", message: "D1_ERROR: overloaded" }, plus(-1));
@@ -138,9 +146,19 @@ describe("runMonitor", () => {
       "1 server error in the last 5 min: GET /leads/12 (500)",
       "1 failed background job in the last 5 min: Renewal reminders: D1_ERROR: overloaded",
     ]);
+    expect(result.ok).toBe(true);
     expect(sent[0].kind).toBe("down");
-    const row = await w.d1.prepare("select server_errors, job_errors, ok from health_checks").first();
-    expect(row).toEqual({ server_errors: 1, job_errors: 1, ok: 0 });
+    expect(sent[0].priority).toBe("high");
+    const row = await w.d1.prepare("select server_errors, job_errors, ok, problem from health_checks").first();
+    expect(row).toMatchObject({ server_errors: 1, job_errors: 1, ok: 1 });
+    expect(row?.problem).toContain("1 server error");
+  });
+
+  it("stores how much of the site time was spent inside the app", async () => {
+    const { options } = harness({ ...UP, ms: 900, appMs: 12 });
+    await runMonitor(w.ctx, options, T0);
+    const row = await w.d1.prepare("select site_ms, app_ms from health_checks").first();
+    expect(row).toEqual({ site_ms: 900, app_ms: 12 });
   });
 
   it("ignores a few browser crashes but alerts on a burst", async () => {
@@ -191,10 +209,41 @@ describe("recordAppError", () => {
 
   it("records 5xx responses from the Worker, but not the health endpoint", async () => {
     const env = { DB: w.d1 };
-    await recordFailedRequest(env, new Request("https://lms.example.test/leads/5?x=1", { method: "POST" }), 500, new TypeError("boom"));
+    await recordFailedRequest(env, new Request("https://lms.example.test/leads/5?x=1", { method: "POST" }), 500, [new TypeError("boom")]);
     await recordFailedRequest(env, new Request("https://lms.example.test/api/health"), 503);
-    const rows = await w.d1.prepare("select source, path, status, message from app_errors").all();
-    expect(rows.results).toEqual([{ source: "server", path: "POST /leads/5", status: 500, message: "TypeError: boom" }]);
+    await recordFailedRequest(env, new Request("https://lms.example.test/tasks"), 502);
+    const rows = await w.d1.prepare("select source, path, status, message from app_errors order by id").all();
+    expect(rows.results).toEqual([
+      { source: "server", path: "POST /leads/5", status: 500, message: "TypeError: boom" },
+      { source: "server", path: "GET /tasks", status: 502, message: null },
+    ]);
+  });
+
+  it("saves the reason Next.js reported, with its digest, in the same row as the 500", async () => {
+    const env = { DB: w.d1 };
+    const err = Object.assign(new TypeError("Cannot read properties of undefined (reading 'labels')"), { digest: "868380113" });
+    const scope: RequestErrorScope = { errors: [], settled: false };
+    await requestErrorScope().run(scope, () =>
+      onRequestError(
+        err,
+        { path: "/daily?x=1", method: "GET", headers: {} },
+        { routerKind: "App Router", routePath: "/daily/page", routeType: "render", renderSource: "server-rendering", revalidateReason: undefined },
+      ),
+    );
+    expect(scope.errors).toEqual(["TypeError: Cannot read properties of undefined (reading 'labels') (digest 868380113; render /daily/page)"]);
+    await recordFailedRequest(env, new Request("https://lms.example.test/daily"), 500, scope.errors);
+    // A page that still answered (an error boundary caught it) is saved without a status.
+    await recordFailedRequest(env, new Request("https://lms.example.test/leads"), 200, ["Error: partial"]);
+    const rows = await w.d1.prepare("select path, status, message from app_errors order by id").all();
+    expect(rows.results).toEqual([
+      { path: "GET /daily", status: 500, message: scope.errors[0] },
+      { path: "GET /leads", status: null, message: "Error: partial" },
+    ]);
+  });
+
+  it("describes errors without a digest or route, and caps the length", () => {
+    expect(describeRequestError("plain")).toBe("plain");
+    expect(describeRequestError(new Error("x".repeat(2000)))).toHaveLength(1000);
   });
 });
 
@@ -211,8 +260,30 @@ describe("daily summary and admin page", () => {
     const sent: Alert[] = [];
     const alert = await sendDailySummary(w.ctx, async (a) => void sent.push(a), T0);
     expect(alert.title).toBe("CapitUp LMS daily report: 75% up, 0 errors");
-    expect(alert.body).toContain("Up 75% (3 of 4 checks passed).");
+    expect(alert.body).toContain("Up 75% (site and database answered 3 of 4 checks).");
     expect(sent).toEqual([alert]);
+  });
+
+  it("counts errors separately from uptime, including checks saved before the split", async () => {
+    const { options } = harness({ ...UP, appMs: 20 });
+    await recordAppError(w.ctx, { source: "server", path: "GET /daily", status: 500 }, plus(-6));
+    await runMonitor(w.ctx, options, plus(-5));
+    // Older rows marked an error as a failed check (ok = 0) although the site answered.
+    await w.d1
+      .prepare("insert into health_checks (checked_at, ok, db_ok, db_ms, site_status, site_ms, server_errors, problem) values (?, 0, 1, 5, 200, 891, 1, ?)")
+      .bind(plus(-10).toISOString(), "1 server error in the last 5 min: GET /daily (500)")
+      .run();
+    // A real outage still counts as down.
+    await w.d1
+      .prepare("insert into health_checks (checked_at, ok, db_ok, db_ms, site_status, site_ms, problem) values (?, 0, 1, 5, 502, 300, ?)")
+      .bind(plus(-15).toISOString(), "Site not loading (HTTP 502)\n1 server error in the last 5 min")
+      .run();
+    const alert = await sendDailySummary(w.ctx, async () => {}, T0);
+    expect(alert.body).toContain("site and database answered 2 of 3 checks");
+    expect(alert.body).toContain("ms inside the app, the rest network");
+    expect(alert.body).toContain("Server errors: 1.");
+    const summary = await getHealthSummary(w.ctx, w.admin, T0);
+    expect(summary.recent_checks.map(checkWasUp)).toEqual([true, true, false]);
   });
 
   it("gives admins the summary and keeps it from agents", async () => {
@@ -293,6 +364,35 @@ describe("alert channels", () => {
     expect(await probeSite("https://a/api/health", ok)).toMatchObject({ ok: true, status: 200 });
     expect(await probeSite("https://a/api/health", bad)).toMatchObject({ ok: false, status: 503, error: "HTTP 503" });
     expect(await probeSite("https://a/api/health", dead)).toMatchObject({ ok: false, status: 0, error: "could not connect" });
+    const timed = (async () => Response.json({ status: "ok" }, { headers: { "server-timing": 'db;dur=1;desc="D1", app;dur=7.6' } })) as unknown as typeof fetch;
+    expect(await probeSite("https://a/api/health", timed)).toMatchObject({ ok: true, appMs: 8 });
+  });
+
+  it("reads Server-Timing entries", () => {
+    expect(serverTiming("db;dur=1, app;dur=4", "app")).toBe(4);
+    expect(serverTiming("db;dur=1", "app")).toBeNull();
+    expect(serverTiming("app;desc=x", "app")).toBeNull();
+    expect(serverTiming(null, "app")).toBeNull();
+  });
+});
+
+describe("health endpoint", () => {
+  it("answers ok with Server-Timing for the database and the whole Worker", async () => {
+    expect(HEALTH_PATH).toBe("/api/health");
+    const response = await healthResponse({ DB: w.d1, CF_VERSION_METADATA: { id: "v1", tag: "", timestamp: "" } }, Date.now() - 3);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(serverTiming(response.headers.get("server-timing"), "db")).not.toBeNull();
+    expect(serverTiming(response.headers.get("server-timing"), "app")).toBeGreaterThanOrEqual(3);
+    expect(await response.json()).toMatchObject({ status: "ok", db: "ok", version: "v1" });
+    expect(await (await healthResponse({ DB: w.d1 } as never, Date.now(), "HEAD")).text()).toBe("");
+  });
+
+  it("answers 503 when the database does not", async () => {
+    const broken = { prepare: () => { throw new Error("D1 down"); } } as unknown as D1Database;
+    const response = await healthResponse({ DB: broken } as never);
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ status: "error", db: "error" });
   });
 });
 
