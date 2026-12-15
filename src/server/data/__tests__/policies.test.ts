@@ -53,6 +53,22 @@ function readingFor(start: string, end: string, extra: Record<string, unknown> =
   });
 }
 
+describe("policy file size (compression lite, 2026-12-15)", () => {
+  it("stores policy files up to 50 MB and refuses bigger ones", async () => {
+    const id = await createLead(w.ctx, w.amit, { client_name: "Big Scan Traders", status: "Quoted" });
+    const big = new Uint8Array(30 * 1024 * 1024);
+    big.set(PDF);
+    const { row: stored } = await uploadPolicy(w.ctx, w.amit, id, { bytes: big, name: "scan.pdf" });
+    const doc = await policyDocument(w.ctx, w.amit, stored.id);
+    expect(doc).not.toBeNull();
+    expect((await new Response(doc!.body).arrayBuffer()).byteLength).toBe(big.length);
+
+    const tooBig = new Uint8Array(50 * 1024 * 1024 + 1);
+    tooBig.set(PDF);
+    await expect(uploadPolicy(w.ctx, w.amit, id, { bytes: tooBig, name: "huge.pdf" })).rejects.toThrow(/under 50 MB/);
+  });
+});
+
 describe("closing a lead with its policy", () => {
   let leadId: number;
   let firstCode: string;

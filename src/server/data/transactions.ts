@@ -4,6 +4,7 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 
 import { isIsoDate, todayInBusinessTz } from "@/lib/dates";
 import { isActiveClientStatus } from "@/lib/domain";
+import { MAX_POLICY_UPLOAD_BYTES, MAX_POLICY_UPLOAD_LABEL } from "@/lib/upload-limits";
 import { sniffImage } from "@/lib/visiting-cards";
 
 import { POLICY_DOC_STATUSES, leadTransactions, leads } from "../db/schema";
@@ -25,8 +26,8 @@ import { InvalidInputError } from "./errors";
 export type LeadTransaction = typeof leadTransactions.$inferSelect;
 export type PolicyDocStatus = (typeof POLICY_DOC_STATUSES)[number];
 
-/** Server actions take at most 4.4 MB, so policy files stay under 4 MB. */
-export const MAX_POLICY_DOC_BYTES = 4 * 1024 * 1024;
+/** Policy files arrive compressed through /leads/<id>/policy/upload (src/lib/upload-limits.ts). */
+export const MAX_POLICY_DOC_BYTES = MAX_POLICY_UPLOAD_BYTES;
 
 const NOT_FOUND = "That lead no longer exists or isn't yours.";
 
@@ -77,7 +78,7 @@ function displayName(name: string, ext: string): string {
 
 export async function storePolicyDoc(ctx: DataContext, leadId: number, file: PolicyFile) {
   if (file.bytes.byteLength === 0) throw new InvalidInputError("The policy file is empty.");
-  if (file.bytes.byteLength > MAX_POLICY_DOC_BYTES) throw new InvalidInputError("Use a policy file under 4 MB.");
+  if (file.bytes.byteLength > MAX_POLICY_DOC_BYTES) throw new InvalidInputError(`Use a policy file under ${MAX_POLICY_UPLOAD_LABEL}.`);
   const type = sniffPolicyDoc(file.bytes);
   if (!type) throw new InvalidInputError("Upload the policy as a PDF, JPEG, PNG or WebP file.");
   const path = `policies/${leadId}/${crypto.randomUUID()}.${type.ext}`;
