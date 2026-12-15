@@ -8,15 +8,19 @@ writes to the existing D1 database.
 
 | When | What | Code |
 | --- | --- | --- |
-| Every request | A 5xx answer or a crash is stored as a **server error** (after the response has gone out). | `worker.ts`, `src/worker/errors.ts` |
+| Every request | A 5xx answer, a crash, or an error Next.js reports is stored as a **server error** (after the response has gone out), with its real reason and digest from Next.js's `onRequestError` hook, e.g. `TypeError: ... (digest 868380113; render /daily/page)`. | `worker.ts`, `src/instrumentation.ts`, `src/worker/errors.ts` |
 | Every browser crash | The error pages already report to `/api/client-errors`; reports from online browsers are stored as **browser errors**. | `src/app/api/client-errors/route.ts` |
 | Every minute | Renewal reminders. If they fail, that is stored as a **failed background job** (so is the app-consent sync). | `src/worker/scheduled.ts` |
 | Every 5 minutes | The **health check**: asks D1 `select 1`, loads `https://<app>/api/health` through CloudFront like a visitor, counts the errors above since the last check, and writes a `health_checks` row. | `src/server/data/monitoring.ts` |
 | 09:00 IST daily | The **daily report**: uptime %, missed checks, page speed and error counts for the last 24 hours. | `sendDailySummary` |
 
-A check is a **problem** when the database does not answer (retried once), the
-site does not load or `/api/health` is not `ok` (retried once), there was any
-server error or failed job, or 10+ browser crashes in 5 minutes.
+A check is **down** only when the database does not answer (retried once) or
+the site does not load or `/api/health` is not `ok` (retried once). Uptime is
+counted from that alone. Errors (any server error or failed job, or 10+
+browser crashes in 5 minutes) are counted on the same check and still alert,
+at high rather than urgent priority, but they do not make a check down.
+Checks saved before 2026-12-15 marked errors as failed checks; uptime reads
+them by the new rule.
 
 On a problem you get one alert, a reminder every hour while it lasts, and a
 "back to normal" message when it clears. Admins also see the first and last
@@ -26,7 +30,11 @@ for 24 hours and 7 days, the last 24 checks, the last 50 errors, and has a
 
 `/api/health` is public and returns only
 `{ "status": "ok", "db": "ok", "timestamp": "...", "version": "<deploy id>" }`
-(HTTP 503 with `"error"` when D1 is down).
+(HTTP 503 with `"error"` when D1 is down). `worker.ts` answers it before the
+Next.js app runs (`src/server/monitoring/health.ts`), and its `Server-Timing`
+header gives `db` (the D1 round trip) and `app` (all time in the Worker). The
+health check stores `app` as `app_ms`; the check's total minus `app_ms` is
+network time (CloudFront and the trip back in).
 
 ## Setting up alerts
 

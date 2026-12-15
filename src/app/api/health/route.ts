@@ -1,23 +1,14 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
-import { NextResponse } from "next/server";
 
-import { databaseFor } from "@/server/data/context";
-import { checkDatabase } from "@/server/data/monitoring";
+import { healthResponse } from "@/server/monitoring/health";
 
-// Public, for uptime checkers (the cron's own check and UptimeRobot): is the
-// Worker up and can it reach D1? Says nothing else about the app.
+// Public, for uptime checkers (the cron's own check and UptimeRobot). In
+// production worker.ts answers this path before Next.js runs; this route is
+// the same answer for `next dev` and anything that reaches Next.js directly.
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+  const startedAt = Date.now();
   const { env } = await getCloudflareContext({ async: true });
-  const db = await checkDatabase({ db: databaseFor(env.DB) });
-  return NextResponse.json(
-    {
-      status: db.ok ? "ok" : "error",
-      db: db.ok ? "ok" : "error",
-      timestamp: new Date().toISOString(),
-      version: env.CF_VERSION_METADATA?.id ?? "unknown",
-    },
-    { status: db.ok ? 200 : 503, headers: { "cache-control": "no-store" } },
-  );
+  return healthResponse(env, startedAt);
 }

@@ -1097,12 +1097,15 @@ export const healthChecks = sqliteTable(
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
     checked_at: text("checked_at").notNull(),
+    /** Up: the database and the public /api/health both answered. App errors do not make a check fail; they are counted below. */
     ok: bool("ok").notNull(),
     db_ok: bool("db_ok").notNull(),
     db_ms: integer("db_ms"),
     /** HTTP status of the public /api/health; null when not checked, 0 for no answer. */
     site_status: integer("site_status"),
     site_ms: integer("site_ms"),
+    /** Of site_ms, the time spent inside the Worker (its Server-Timing "app"); the rest is network. */
+    app_ms: integer("app_ms"),
     server_errors: integer("server_errors").notNull().default(0),
     browser_errors: integer("browser_errors").notNull().default(0),
     job_errors: integer("job_errors").notNull().default(0),

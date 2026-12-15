@@ -211,6 +211,8 @@ test("the health check is public and the admin sees System health", async ({ pag
   expect(health.status()).toBe(200);
   expect(health.headers()["cache-control"]).toContain("no-store");
   expect(await health.json()).toMatchObject({ status: "ok", db: "ok" });
+  // Answered by worker.ts before Next.js, with the time split for the monitor.
+  expect(health.headers()["server-timing"]).toMatch(/db;dur=\d+.*app;dur=\d+/);
 
   await signIn(page, "admin");
   await page.goto("/admin/health");
