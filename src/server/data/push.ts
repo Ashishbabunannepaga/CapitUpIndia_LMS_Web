@@ -146,7 +146,7 @@ export async function pushPendingNotifications(
       task_id: notifications.task_id,
     })
     .from(notifications)
-    .where(and(isNull(notifications.pushed_at), gte(notifications.created_at, since)))
+    .where(and(isNull(notifications.pushed_at), eq(notifications.in_bell, true), gte(notifications.created_at, since)))
     .orderBy(asc(notifications.created_at), asc(notifications.id))
     .limit(PUSH_BATCH);
   if (pending.length === 0) return 0;

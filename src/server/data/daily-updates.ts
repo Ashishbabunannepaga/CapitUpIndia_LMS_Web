@@ -48,6 +48,7 @@ import { auditInsert } from "./audit";
 import type { DataContext } from "./context";
 import { AccessDeniedError, InvalidInputError } from "./errors";
 import { leadScope } from "./owners";
+import { sendAdminAlert } from "./admin-alerts";
 
 // The daily update desk (Ash, 2026-12-11): each agent sends a short update
 // of their day, made of labelled lines, instead of the Excel Daily Register.
@@ -640,7 +641,8 @@ export async function removeItem(ctx: DataContext, actor: Actor, id: number, at:
 
 /**
  * Sends the update for `date`. The first send stamps the time and whether it
- * was late, and tells the reviewers in their bell (not WhatsApp). Sending
+ * was late, and tells the reviewers (bell by default; Admin > Alert
+ * recipients picks who and how). Sending
  * again while the day is open saves the summary and mood only.
  */
 export async function submitDay(
@@ -674,15 +676,13 @@ export async function submitDay(
     .where(eq(dailyUpdates.id, update.id));
 
   if (first) {
-    const reviewers = (await reviewerIds(ctx)).filter((id) => id !== actor.id);
     const total = items.reduce((sum, i) => sum + (i.amount ?? 0), 0);
     const title =
       `${DAILY_SENT_PREFIX} ${actor.full_name}, ${items.length} line${items.length === 1 ? "" : "s"}` +
       (total > 0 ? `, ${rupees(total)}` : "") +
       (late ? ` (late, for ${formatDate(date)})` : "");
     const body = (summary || items.map((i) => `${i.label}${i.client ? `: ${i.client}` : ""}`).join(" · ")).slice(0, 2000);
-    const rows = reviewers.map((user_id) => ({ user_id, kind: "other" as const, title: title.slice(0, 300), body, created_at: stamp }));
-    for (let i = 0; i < rows.length; i += 10) await ctx.db.insert(notifications).values(rows.slice(i, i + 10));
+    await sendAdminAlert(ctx, "daily_sent", { title, body }, { at, skip: [actor.id], reviewers: () => reviewerIds(ctx) });
   }
   return { late, first };
 }
@@ -978,7 +978,8 @@ export async function remindDailyUpdates(ctx: DataContext, round: "first" | "las
 
 /**
  * Just after midnight: tells the reviewers who did not send yesterday's
- * update (bell, push in the morning, and WhatsApp). Nothing for a day off or
+ * update (by default bell, push and WhatsApp; Admin > Alert recipients picks
+ * who and how). Nothing for a day off or
  * when everyone sent. Returns how many reviewers were told.
  */
 export async function reportMissedDailyUpdates(ctx: DataContext, at: Date = new Date()): Promise<number> {
@@ -990,10 +991,8 @@ export async function reportMissedDailyUpdates(ctx: DataContext, at: Date = new 
   const names = missed.map((p) => p.full_name).sort((a, b) => a.localeCompare(b));
   const title = `${DAILY_MISSED_PREFIX} ${names.join(", ")} (${formatDate(date)})`.slice(0, 300);
   const body = `Not sent by midnight: ${names.join(", ")}. They can still send it, marked late, until ${formatDate(addDays(date, 1))} 10:00 AM.`.slice(0, 2000);
-  const reviewers = await reviewerIds(ctx);
-  const rows = reviewers.map((user_id) => ({ user_id, kind: "other" as const, title, body, created_at: at.toISOString() }));
-  for (let i = 0; i < rows.length; i += 10) await ctx.db.insert(notifications).values(rows.slice(i, i + 10));
-  return rows.length;
+  // Who gets it, and on which channels, is set on Admin > Alert recipients (the reviewers until someone is picked).
+  return sendAdminAlert(ctx, "daily_missed", { title, body }, { at, reviewers: () => reviewerIds(ctx) });
 }
 
 export type DailyNudge = { state: DayState; lines: number; working: boolean };

@@ -2,8 +2,9 @@ import "server-only";
 
 import { and, asc, count, desc, eq, gte, lt, sql } from "drizzle-orm";
 
-import { appErrors, appSettings, healthChecks, missingPages, notifications, profiles } from "../db/schema";
+import { appErrors, appSettings, healthChecks, missingPages } from "../db/schema";
 import { assertTech, type Actor } from "./actor";
+import { sendAdminAlert } from "./admin-alerts";
 import type { DataContext } from "./context";
 
 // Uptime and error monitoring. The per-minute cron (src/worker/scheduled.ts)
@@ -200,12 +201,8 @@ function saveIncident(ctx: MonitorContext, incident: Incident) {
 }
 
 async function notifyAdmins(ctx: MonitorContext, title: string, body: string): Promise<void> {
-  const admins = await ctx.db
-    .select({ id: profiles.id })
-    .from(profiles)
-    .where(and(eq(profiles.role, "ADMIN"), eq(profiles.is_active, true)));
-  const rows = admins.map(({ id }) => ({ user_id: id, kind: "other" as const, title: title.slice(0, 300), body: body.slice(0, 2000) }));
-  for (let i = 0; i < rows.length; i += 10) await ctx.db.insert(notifications).values(rows.slice(i, i + 10));
+  // Every active admin's bell unless Admin > Alert recipients says otherwise.
+  await sendAdminAlert(ctx, "system_health", { title, body });
 }
 
 async function safeSend(send: AlertSender, alert: Alert): Promise<void> {

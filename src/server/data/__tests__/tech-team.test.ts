@@ -54,7 +54,7 @@ describe("tech team access", () => {
     for (const href of [...TECH_PAGES, ...boss]) {
       expect(tech).toContain(href);
     }
-    expect(TECH_PAGES).toHaveLength(9);
+    expect(TECH_PAGES).toHaveLength(10); // incl. Alert recipients (2026-12-16)
     expect(navForRole("AGENT").map((s) => s.title)).toEqual(["Workspace"]);
   });
 

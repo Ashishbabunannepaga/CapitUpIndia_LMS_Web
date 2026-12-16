@@ -20,10 +20,12 @@ import type { DataContext } from "./context";
 import { ownersOfLead } from "./owners";
 import { InvalidInputError } from "./errors";
 import { clientWithProduct } from "./milestones";
+import { alertRoute, alertRows } from "./admin-alerts";
 
 // Closed Won alerts for the accounts team. When a lead moves INTO Closed Won
 // (by an admin, the edit form, the board, or a confirmed policy upload), each
-// person picked on Admin > WhatsApp gets a bell message for that lead. The
+// person picked on Admin > Alert recipients gets an alert for that lead, in
+// the bell and/or on WhatsApp as set there (admin-alerts.ts). The
 // per-minute WhatsApp cron (sendWhatsAppAlerts) sends it to their WhatsApp
 // with the lead's details, read fresh at send time, and the lead's link.
 // Edits to a lead that is already Closed Won send nothing; a lead flipped
@@ -113,9 +115,9 @@ export async function closedWonAlertStatements(
 ): Promise<BatchItem<"sqlite">[]> {
   if (after.status !== "Closed Won" || before.status === "Closed Won")
     return [];
-  const recipients = (await getClosedWonAlertRecipients(ctx)).filter(
-    (id) => id !== actor?.id,
-  );
+  // Who and how: Admin > Alert recipients (inactive people are dropped there).
+  const route = await alertRoute(ctx, "closed_won");
+  const recipients = route.to.filter((id) => id !== actor?.id);
   if (recipients.length === 0) return [];
   const since = new Date(
     at.getTime() - CLOSED_WON_ALERT_DEDUPE_MS,
@@ -131,29 +133,20 @@ export async function closedWonAlertStatements(
         inArray(notifications.user_id, recipients),
       ),
     );
-  const skip = new Set(already.map((r) => r.user_id));
-  const active = await ctx.db
-    .select({ id: profiles.id })
-    .from(profiles)
-    .where(and(inArray(profiles.id, recipients), eq(profiles.is_active, true)));
   const by = actor
     ? `${actor.full_name} marked it Closed Won.`
     : "It was marked Closed Won.";
-  return active
-    .filter((p) => !skip.has(p.id))
-    .map((p) =>
-      ctx.db.insert(notifications).values({
-        user_id: p.id,
-        kind: "other",
-        title:
-          `${CLOSED_WON_ALERT_PREFIX} ${clientWithProduct(after.client_name, after.policy_product)}`.slice(
-            0,
-            300,
-          ),
-        body: `${by} Open the lead for the full details.`,
-        lead_id: after.id,
-      }),
-    );
+  const rows = alertRows(
+    { ...route, to: recipients },
+    {
+      title: `${CLOSED_WON_ALERT_PREFIX} ${clientWithProduct(after.client_name, after.policy_product)}`,
+      body: `${by} Open the lead for the full details.`,
+      lead_id: after.id,
+    },
+    at,
+    already.map((r) => r.user_id),
+  );
+  return rows.map((row) => ctx.db.insert(notifications).values(row));
 }
 
 /** The lead's link in the LMS. */

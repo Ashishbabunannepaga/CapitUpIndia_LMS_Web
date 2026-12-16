@@ -9,7 +9,7 @@ Only these alerts are sent (Ash, 2026-12-12, after the team got task updates on 
 - A task assigned to someone: new task, task handed over, task raised to someone
 - Renewal playbook steps
 - A lead given a new owner
-- Closed Won alerts to accounts (Admin > WhatsApp > Closed Won alerts)
+- Closed Won alerts to accounts (Admin > Alert recipients > Closed Won)
 - Daily update reminders (only on the day they were made) and the missed list to reviewers
 - Policy-pending reminders
 
@@ -90,16 +90,26 @@ Meta reviews new templates, usually within minutes to a few hours.
 2. Tick **Alerts on** and press **Save**.
 3. Press **Send test** to check that everything works end to end.
 
-## 4b. Closed Won alerts to accounts (Admin > WhatsApp > Closed Won alerts)
+## 4b. Closed Won alerts to accounts (Admin > Alert recipients > Closed Won)
 
 When a lead moves into Closed Won (admin status change, edit form, board, or a confirmed policy upload), each
-person ticked under "Closed Won alerts" gets a bell message, and the per-minute cron sends it to their WhatsApp
+person ticked under "Closed Won" on Admin > Alert recipients gets a bell message and/or WhatsApp (as ticked there); the per-minute cron sends it to their WhatsApp
 on the same `lms_task_alert` template: Update = "Closed Won: <client> (<product>)", Details = client and client
 code, product, agent, POC 1 and 2, premium, sum insured, insurer, policy number and dates, next renewal, source,
 notes (cut to fit) and the lead's link (always kept; WhatsApp caps the details at 600 characters). Done marks it
 read and replies with the link; Snooze 1h sends it again. Edits to an already Closed Won lead send nothing, a
 lead moved in and out of Closed Won alerts once per 24 hours, and nobody is alerted about their own change.
 Migration 0030 starts the list with Satish Rudra (accounts). Code: `src/server/data/closed-won-alerts.ts`.
+
+## 4c. Who gets admin alerts (Admin > Alert recipients)
+
+Tech team only. For each admin alert (Daily updates missed, Daily update sent, Closed Won, System health, Failed
+sign-ins) pick the people and the channels: **Bell** (in-app bell and browser push) and/or **WhatsApp**. Nobody
+picked means the usual people (the daily update reviewers, or every active admin; nobody for Closed Won). Untick
+both channels to turn an alert off. A WhatsApp-only alert never shows in the bell (`notifications.in_bell = 0`);
+`notifications.via_whatsapp = 1` tells the WhatsApp cron to send it whatever its title. Migration 0037 starts
+"Daily updates missed" with tech@capitupindia.com and Satish Rudra on WhatsApp only. Code:
+`src/server/data/admin-alerts.ts`.
 
 ## 5. Messages from the team
 

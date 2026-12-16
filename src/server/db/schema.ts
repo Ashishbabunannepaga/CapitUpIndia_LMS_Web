@@ -617,6 +617,13 @@ export const notifications = sqliteTable(
     /** When the cron sent it to WhatsApp (or decided not to), and the WhatsApp message id replies point back to. */
     whatsapp_at: text("whatsapp_at"),
     whatsapp_msg_id: text("whatsapp_msg_id"),
+    /**
+     * Shown in the bell (and pushed to browsers). False for an admin alert
+     * routed to WhatsApp only on Admin > Alert recipients (migration 0037).
+     */
+    in_bell: integer("in_bell", { mode: "boolean" }).notNull().default(true),
+    /** An admin alert routed to WhatsApp on Admin > Alert recipients; the WhatsApp cron sends it whatever its title. */
+    via_whatsapp: integer("via_whatsapp", { mode: "boolean" }).notNull().default(false),
   },
   (t) => [
     index("notifications_user_idx").on(t.user_id, t.read_at, t.created_at),
