@@ -3,7 +3,7 @@
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Dialog } from "radix-ui";
-import { Loader2, Pencil, Plus, Sparkles, X } from "lucide-react";
+import { Pencil, Plus, Sparkles, X } from "lucide-react";
 
 import { createWorkTaskAction, suggestFromLeadAction, updateWorkTaskAction } from "@/app/(app)/tasks/actions";
 import { LeadPicker, type LeadRef } from "@/components/tasks/task-form";
@@ -32,6 +32,7 @@ import {
   type TaskPriority,
   type TaskRepeat,
 } from "@/lib/work-tasks";
+import { ProgressButton } from "@/components/motion/progress-button";
 
 type Member = { id: string; full_name: string; role?: string };
 
@@ -204,8 +205,8 @@ export function TaskEditor({
         )}
       </Dialog.Trigger>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 animate-in bg-black/40 fade-in" />
-        <Dialog.Content className="fixed top-1/2 left-1/2 z-50 max-h-[calc(100svh-2rem)] w-[calc(100vw-2rem)] max-w-xl -translate-x-1/2 -translate-y-1/2 overflow-y-auto overscroll-contain rounded-2xl border bg-background p-5 shadow-lift sm:p-6">
+        <Dialog.Overlay className="motion-overlay fixed inset-0 z-50 bg-black/40" />
+        <Dialog.Content className="motion-dialog fixed top-1/2 left-1/2 z-50 max-h-[calc(100svh-2rem)] w-[calc(100vw-2rem)] max-w-xl -translate-x-1/2 -translate-y-1/2 overflow-y-auto overscroll-contain rounded-2xl border bg-background p-5 shadow-lift sm:p-6">
           <div className="mb-4 flex items-start justify-between gap-2">
             <div>
               <Dialog.Title className="text-lg font-medium">{editing ? "Edit task" : "New task"}</Dialog.Title>
@@ -505,10 +506,9 @@ export function TaskEditor({
                   Cancel
                 </Button>
               </Dialog.Close>
-              <Button type="submit" disabled={pending}>
-                {pending ? <Loader2 className="animate-spin" /> : null}
+              <ProgressButton type="submit" pending={pending}>
                 {editing ? "Save" : "Create task"}
-              </Button>
+              </ProgressButton>
             </div>
           </form>
         </Dialog.Content>

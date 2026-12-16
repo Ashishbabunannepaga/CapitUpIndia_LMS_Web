@@ -132,7 +132,7 @@ export function StatusSelect({
           align="start"
           sideOffset={6}
           collisionPadding={8}
-          className="z-50 min-w-40 overflow-hidden rounded-xl border border-border bg-popover p-1 text-popover-foreground shadow-lg shadow-slate-900/10 ring-1 ring-black/5 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95"
+          className="z-50 min-w-40 overflow-hidden rounded-xl border border-border bg-popover p-1 text-popover-foreground shadow-lg shadow-slate-900/10 ring-1 ring-black/5 motion-menu origin-(--radix-select-content-transform-origin)"
         >
           <Select.Viewport className="max-h-[var(--radix-select-content-available-height)]">
             {options.map((value) => (

@@ -18,6 +18,7 @@ import {
   type LeadView,
 } from "@/lib/lead-filters";
 import { cn } from "@/lib/utils";
+import { PillGlide } from "@/components/motion/pill-glide";
 
 const VIEWS: { view: LeadView; label: string; icon: typeof Table2 }[] = [
   { view: "table", label: "Table", icon: Table2 },
@@ -46,6 +47,10 @@ export function LeadFiltersBar({
   const skipSearch = useRef(false);
   // On a phone the filters fold behind one button, so the leads start on the first screen.
   const [phoneFiltersOpen, setPhoneFiltersOpen] = useState(false);
+  // The view tab the person just clicked, so the pill glides there at once
+  // while the new view loads. Cleared when the page catches up.
+  const [clickedView, setClickedView] = useState<{ from: string; to: string } | null>(null);
+  const shownView = clickedView && clickedView.from === filters.view ? clickedView.to : filters.view;
 
   const apply = (patch: Partial<LeadFilters>) => {
     startTransition(() => {
@@ -127,16 +132,18 @@ export function LeadFiltersBar({
           </Button>
         </div>
         <div className="flex items-center gap-1 rounded-lg border bg-card p-1" role="tablist" aria-label="View">
+          <PillGlide className="bg-accent" />
           {VIEWS.map(({ view, label, icon: Icon }) => (
             <Link
               key={view}
               role="tab"
-              aria-selected={filters.view === view}
+              aria-selected={shownView === view}
               href={leadsHref({ ...filters, view, page: 1 })}
               scroll={false}
+              onClick={() => setClickedView({ from: filters.view, to: view })}
               className={cn(
                 "flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground",
-                filters.view === view && "bg-accent text-accent-foreground",
+                shownView === view && "bg-accent text-accent-foreground",
               )}
             >
               <Icon className="size-4" />

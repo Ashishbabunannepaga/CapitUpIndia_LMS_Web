@@ -21,6 +21,7 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { safeAction } from "@/lib/safe-action";
+import { HoldToConfirmButton } from "@/components/motion/hold-to-confirm";
 
 function Feedback({ result }: { result: { ok: boolean; text: string } | null }) {
   if (!result) return null;
@@ -297,15 +298,16 @@ export function ResolveDuplicateButton({ leadId }: { leadId: number }) {
 export function DeleteLeadButton({ leadId, clientName, redirectTo }: { leadId: number; clientName: string; redirectTo?: string }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
+  // Press and hold to delete: a slip of the mouse can't bin a lead.
   return (
-    <Button
-      type="button"
+    <HoldToConfirmButton
       size="sm"
       variant="ghost"
       className="text-destructive hover:bg-red-50 hover:text-destructive"
       disabled={pending}
-      onClick={() => {
-        if (!window.confirm(`Delete ${clientName}? It moves to the bin with its notes and reminders, and an admin can restore it from Admin > Deleted & exports for 90 days.`)) return;
+      hint="Hold to delete"
+      confirmText={`Delete ${clientName}? It moves to the bin with its notes and reminders, and an admin can restore it from Admin > Deleted & exports for 90 days.`}
+      onConfirm={() => {
         startTransition(async () => {
           const result = await safeAction(() => deleteLead(leadId));
           if (!result.ok) window.alert(result.error);
@@ -315,7 +317,7 @@ export function DeleteLeadButton({ leadId, clientName, redirectTo }: { leadId: n
     >
       {pending ? <Loader2 className="animate-spin" /> : <Trash2 />}
       Delete
-    </Button>
+    </HoldToConfirmButton>
   );
 }
 

@@ -15,6 +15,7 @@ import {
   type ClockFormat,
 } from "@/lib/clock";
 import { cn } from "@/lib/utils";
+import { PillGlide } from "@/components/motion/pill-glide";
 
 // The 12h/24h preference is kept in this browser (localStorage) and shared
 // by every time field and time label on the page: flipping one switch flips
@@ -66,6 +67,7 @@ export function ClockToggle({ className }: { className?: string }) {
       aria-label="Clock format"
       className={cn("inline-flex h-8 shrink-0 items-center rounded-full border bg-muted p-0.5 text-[11px] font-medium", className)}
     >
+      <PillGlide squash className="rounded-full bg-card shadow-sm" />
       {(["12h", "24h"] as const).map((option) => (
         <button
           key={option}

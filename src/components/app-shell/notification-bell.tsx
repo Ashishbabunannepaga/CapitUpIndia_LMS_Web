@@ -66,7 +66,7 @@ export function NotificationBell({
       </Button>
 
       {open ? (
-        <div className="absolute bottom-full left-0 z-50 mb-2 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-lift">
+        <div className="motion-menu absolute bottom-full left-0 z-50 mb-2 origin-bottom-left w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-lift">
           <div className="flex items-center justify-between border-b px-3 py-2">
             <p className="text-sm font-semibold">Notifications</p>
             {unread > 0 ? (
