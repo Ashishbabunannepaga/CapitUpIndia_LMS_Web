@@ -44,7 +44,9 @@ import {
 // playbook steps, the Closed Won alert to accounts, daily update reminders and
 // missed lists, and policy-pending reminders. Everything else (due and overdue
 // nudges, repeats, scheduled reminders, chat replies, "Need update",
-// approvals) stays in the bell only.
+// approvals) stays in the bell only. Admin alerts (daily missed list, Closed
+// Won, system health, failed sign-ins) follow Admin > Alert recipients
+// (admin-alerts.ts): via_whatsapp sends one whatever its title.
 //
 // Working-calendar gate (Ash, 2026-12-12): these go out only in office hours
 // on working days (src/lib/working-calendar.ts; days and hours in
@@ -164,6 +166,8 @@ export async function sendWhatsAppAlerts(ctx: DataContext, send: WhatsAppSender,
         // Daily update reminders to agents (only on the day they were made) and the missed list to reviewers.
         and(isNull(notifications.task_id), isNull(notifications.lead_id), title(DAILY_DUE_PREFIX), gte(notifications.created_at, startOfBusinessDay(today))),
         and(isNull(notifications.task_id), isNull(notifications.lead_id), title(DAILY_MISSED_PREFIX)),
+        // Admin alerts routed to WhatsApp on Admin > Alert recipients (one turned off there is already settled).
+        and(isNull(notifications.task_id), eq(notifications.via_whatsapp, true)),
       )
     : urgentRenewal;
   const pending = await ctx.db

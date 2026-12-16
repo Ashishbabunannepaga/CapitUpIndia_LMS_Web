@@ -30,13 +30,13 @@ export function recentNotificationsQueries(ctx: DataContext, actor: Actor, limit
     ctx.db
       .select()
       .from(notifications)
-      .where(eq(notifications.user_id, actor.id))
+      .where(and(eq(notifications.user_id, actor.id), eq(notifications.in_bell, true)))
       .orderBy(desc(notifications.created_at), desc(notifications.id))
       .limit(limit),
     ctx.db
       .select({ n: count().as("n") })
       .from(notifications)
-      .where(and(eq(notifications.user_id, actor.id), isNull(notifications.read_at))),
+      .where(and(eq(notifications.user_id, actor.id), isNull(notifications.read_at), eq(notifications.in_bell, true))),
   ] as const;
 }
 

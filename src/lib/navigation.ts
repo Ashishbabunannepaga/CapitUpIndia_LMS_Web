@@ -1,6 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import {
   AlarmClock,
+  BellRing,
   ListChecks,
   HeartPulse,
   History,
@@ -220,6 +221,12 @@ export const NAV_SECTIONS: NavSection[] = [
         href: "/admin/whatsapp",
         icon: MessageCircle,
         description: "Task alerts on WhatsApp: numbers per person, setup check and a test message.",
+      },
+      {
+        title: "Alert recipients",
+        href: "/admin/alerts",
+        icon: BellRing,
+        description: "Who gets each admin alert (daily updates missed, Closed Won, system health) and on bell or WhatsApp.",
       },
       {
         title: "System health",

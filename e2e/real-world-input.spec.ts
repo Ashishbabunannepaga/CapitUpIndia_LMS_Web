@@ -115,6 +115,21 @@ test("an admin pastes a team member's WhatsApp number with +91", async ({ page }
   await expect(page.getByLabel(`${USERS.neha.name}'s WhatsApp number`)).toHaveValue("9000011111");
 });
 
+test("the tech team picks who gets an admin alert, on WhatsApp only", async ({ page }) => {
+  await signIn(page, "admin");
+  await page.goto("/admin/alerts");
+  const card = page.locator("section#daily_sent");
+  await expect(card.getByRole("heading", { name: "Daily update sent" })).toBeVisible();
+  await card.getByLabel(USERS.neha.name).check();
+  await card.getByLabel("Bell", { exact: true }).uncheck();
+  await card.getByLabel("WhatsApp", { exact: true }).check();
+  await card.getByRole("button", { name: "Save Daily update sent" }).click();
+  await expect(page.getByText("Daily update sent: saved.")).toBeVisible();
+  const saved = await queryFirst<{ v: string }>(db, "select value v from app_settings where key = 'admin_alert_routes'");
+  expect(JSON.parse(saved!.v).daily_sent).toMatchObject({ bell: false, whatsapp: true, to: [expect.any(String)] });
+  await expect(page.locator("section#daily_sent").getByLabel("Bell", { exact: true })).not.toBeChecked();
+});
+
 test("closing with the policy takes the premium as Rs. 45,000/-", async ({ page }) => {
   const amit = await actor(db, "amit");
   const renewal = "2031-01-10";
