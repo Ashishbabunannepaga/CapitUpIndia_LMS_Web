@@ -81,6 +81,22 @@ Cover that with a free outside monitor:
    interval 5 minutes. Optionally a Keyword monitor for `"status":"ok"`.
 3. Alert contacts: your email (and their mobile app if you like).
 
+## Missing pages (404)
+
+Every response the Worker sends with status 404 is counted in `missing_pages`
+after the response has gone out (`worker.ts` -> `src/worker/errors.ts` ->
+`src/server/data/missing-pages.ts`): one row per India day and path, with the
+hit count, how many came from someone signed in, and the LMS page that linked
+to it. Scanner paths (`/wp-admin`, `.php`, `.env`, `.git` ...) and crawler or
+script user agents are marked as bots. Admin > System health lists people's
+missing pages for the last 7 days and shows bots only as a total. At most 500
+new paths are stored a day; rows are deleted after 30 days with the other
+monitor records. 404s never raise an alert.
+
+`public/robots.txt` (disallow all), `public/apple-touch-icon*.png` and
+`src/app/not-found.tsx` remove the routine 404s from crawlers and phones and
+give people a way back to My Day.
+
 ## Where else to look
 
 - **Workers Logs** (Cloudflare dashboard > the Worker > Logs): every check logs

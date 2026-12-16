@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
-import { AlertTriangle, BellRing, HeartPulse, ListChecks } from "lucide-react";
+import { AlertTriangle, BellRing, HeartPulse, ListChecks, SearchX } from "lucide-react";
 
 import { Panel, StatCard } from "@/components/analytics/charts";
 import { TestAlertButton } from "@/components/admin/test-alert-button";
@@ -8,6 +8,7 @@ import { PageHeader } from "@/components/app-shell/page-header";
 import { requireTech } from "@/lib/auth";
 import { formatDateTime, nowMs } from "@/lib/dates";
 import { cn } from "@/lib/utils";
+import { getMissingPages, MISSING_WINDOW_DAYS } from "@/server/data/missing-pages";
 import { CHECK_EVERY_MINUTES, checkWasUp, getHealthSummary, type HealthStats } from "@/server/data/monitoring";
 import { configuredChannels, healthUrl } from "@/server/monitoring/alerts";
 
@@ -34,7 +35,11 @@ function uptimeHint(s: HealthStats): string {
 export default async function SystemHealthPage() {
   const { ctx, actor } = await requireTech();
   const now = nowMs();
-  const [summary, { env }] = await Promise.all([getHealthSummary(ctx, actor, new Date(now)), getCloudflareContext({ async: true })]);
+  const [summary, missing, { env }] = await Promise.all([
+    getHealthSummary(ctx, actor, new Date(now)),
+    getMissingPages(ctx, actor, new Date(now)),
+    getCloudflareContext({ async: true }),
+  ]);
   const channels = configuredChannels(env);
   const target = healthUrl(env);
 
@@ -181,6 +186,51 @@ export default async function SystemHealthPage() {
           </Panel>
         </div>
       </div>
+
+      <Panel
+        className="mt-6"
+        title={`Missing pages (404), last ${MISSING_WINDOW_DAYS} days`}
+        description="Links that led nowhere. People's hits are listed; bots probing for other software are only counted."
+        icon={SearchX}
+        bodyClassName="p-0"
+      >
+        {missing.pages.length === 0 ? (
+          <p className="px-5 py-4 text-sm text-muted-foreground">No missing pages for people.</p>
+        ) : (
+          <div className="max-h-[420px] overflow-x-auto overflow-y-auto overscroll-contain">
+            <table className="w-full text-sm">
+              <thead className="sticky top-0 bg-card text-left text-xs text-muted-foreground">
+                <tr>
+                  <th className="px-5 py-2 font-medium">Address</th>
+                  <th className="px-2 py-2 text-right font-medium">Hits</th>
+                  <th className="px-2 py-2 text-right font-medium" title="Hits from someone signed in to the LMS">
+                    Signed in
+                  </th>
+                  <th className="px-2 py-2 font-medium" title="The LMS page the broken link was on">
+                    Linked from
+                  </th>
+                  <th className="px-5 py-2 text-right font-medium">Last seen</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {missing.pages.map((p) => (
+                  <tr key={p.path}>
+                    <td className="px-5 py-2 font-medium break-all">{p.path}</td>
+                    <td className="px-2 py-2 text-right tabular-nums">{p.hits}</td>
+                    <td className="px-2 py-2 text-right tabular-nums">{p.signed_in}</td>
+                    <td className="px-2 py-2 break-all text-muted-foreground">{p.referrer ?? "-"}</td>
+                    <td className="px-5 py-2 text-right tabular-nums">{formatDateTime(p.last_at)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <p className="border-t px-5 py-2.5 text-xs text-muted-foreground">
+          {missing.people_hits} people hits. Bots: {missing.bot_hits} hits on {missing.bot_paths} addresses
+          {missing.bot_top.length ? ` (most: ${missing.bot_top.map((b) => `${b.path} ×${b.hits}`).join(", ")})` : ""}.
+        </p>
+      </Panel>
     </>
   );
 }

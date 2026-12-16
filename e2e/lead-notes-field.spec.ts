@@ -54,6 +54,9 @@ test("an agent edits the lead notes in place and the import repeats are gone", a
   await panel.getByRole("button", { name: "Edit" }).click();
   await panel.getByLabel("Lead notes").fill("Vehicle Type: WC\nOwner wants a quote by Friday");
   await panel.getByRole("button", { name: "Save notes" }).click();
+  // The editor closes only once the save has landed; until then the text is
+  // still inside the textarea, so waiting on the text alone races the save.
+  await expect(panel.getByLabel("Lead notes")).toHaveCount(0);
   await expect(panel.getByText("Owner wants a quote by Friday")).toBeVisible();
   const row = await queryFirst<{ notes: string }>(db, `select notes from leads where id = ${leadId}`);
   expect(row?.notes).toBe("Vehicle Type: WC\nOwner wants a quote by Friday");

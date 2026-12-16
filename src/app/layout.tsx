@@ -23,6 +23,7 @@ export const metadata: Metadata = {
   publisher: LEGAL_ENTITY_NAME,
   authors: [{ name: LEGAL_ENTITY_NAME }],
   robots: { index: false, follow: false },
+  icons: { apple: "/apple-touch-icon.png" },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

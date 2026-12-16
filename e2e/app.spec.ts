@@ -192,7 +192,7 @@ test("an agent cannot open another agent's lead or the admin pages", async ({ pa
   // what matters is that the not-found page shows and nothing of the lead.
   const response = await page.goto(`/leads/${nehaLead}`);
   expect([200, 404]).toContain(response?.status());
-  await expect(page.getByText("could not be found")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
   await expect(page.getByText("Rajesh")).toHaveCount(0);
   await expect(page.getByText("UI Renee Systems")).toHaveCount(0);
 

@@ -1,4 +1,7 @@
+import { getSessionCookie } from "better-auth/cookies";
+
 import { databaseFor } from "@/server/data/context";
+import { recordMissingPage } from "@/server/data/missing-pages";
 import { recordAppError } from "@/server/data/monitoring";
 import { HEALTH_PATH } from "@/server/monitoring/health";
 
@@ -26,4 +29,23 @@ export async function recordFailedRequest(
   const message = reasons.length ? reasons.join(" | ") : null;
   const path = `${request.method} ${pathname}`;
   await recordAppError({ db: databaseFor(env.DB) }, { source: "server", path, status: status >= 500 ? status : null, message });
+}
+
+/**
+ * Counts a 404 for Admin > System health (worker.ts runs this after the
+ * response is sent). The health endpoint is skipped like for errors.
+ */
+export async function recordNotFound(env: Pick<CloudflareEnv, "DB">, request: Request): Promise<void> {
+  const { pathname } = new URL(request.url);
+  if (SKIP.has(pathname)) return;
+  await recordMissingPage(
+    { db: databaseFor(env.DB) },
+    {
+      method: request.method,
+      url: request.url,
+      userAgent: request.headers.get("user-agent"),
+      referrer: request.headers.get("referer"),
+      signedIn: Boolean(getSessionCookie(request)),
+    },
+  );
 }
