@@ -1135,6 +1135,31 @@ export const appErrors = sqliteTable(
 );
 
 /**
+ * Pages that answered 404, counted per India day and path (one row each, so
+ * a bot scan only bumps counters). `bot` marks scanner paths and crawler user
+ * agents, which System health shows apart from people's missing pages.
+ */
+export const missingPages = sqliteTable(
+  "missing_pages",
+  {
+    day: text("day").notNull(),
+    path: text("path").notNull(),
+    bot: bool("bot").notNull().default(false),
+    hits: integer("hits").notNull().default(1),
+    signed_in: integer("signed_in").notNull().default(0),
+    referrer: text("referrer"),
+    first_at: text("first_at").notNull(),
+    last_at: text("last_at").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.day, t.path] }),
+    index("missing_pages_last_idx").on(t.last_at),
+    check("missing_pages_path_len", sql`length(${t.path}) <= 300`),
+    check("missing_pages_referrer_len", sql`length(${t.referrer}) <= 300`),
+  ],
+);
+
+/**
  * WhatsApp webhook messages already handled (Meta's wamid), so a retried
  * delivery is never acted on twice; also "once a day" markers for the client
  * auto-reply. Rows older than a few days are pruned.

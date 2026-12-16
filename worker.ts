@@ -5,7 +5,7 @@ import app from "./.open-next/worker.js";
 
 import { HEALTH_PATH, healthResponse } from "./src/server/monitoring/health";
 import { requestErrorScope, type RequestErrorScope } from "./src/server/monitoring/request-errors";
-import { recordFailedRequest } from "./src/worker/errors";
+import { recordFailedRequest, recordNotFound } from "./src/worker/errors";
 import { runScheduled } from "./src/worker/scheduled";
 
 export default {
@@ -25,6 +25,8 @@ export default {
       const response = await requestErrorScope().run(scope, () => app.fetch(request, env, ctx));
       scope.settled = true;
       if (response.status >= 500 || scope.errors.length) ctx.waitUntil(recordFailedRequest(env, request, response.status, scope.errors));
+      // Missing pages are counted apart from errors (Admin > System health).
+      else if (response.status === 404) ctx.waitUntil(recordNotFound(env, request));
       return response;
     } catch (error) {
       scope.settled = true;

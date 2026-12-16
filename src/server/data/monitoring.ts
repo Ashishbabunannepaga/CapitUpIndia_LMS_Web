@@ -2,7 +2,7 @@ import "server-only";
 
 import { and, asc, count, desc, eq, gte, lt, sql } from "drizzle-orm";
 
-import { appErrors, appSettings, healthChecks, notifications, profiles } from "../db/schema";
+import { appErrors, appSettings, healthChecks, missingPages, notifications, profiles } from "../db/schema";
 import { assertTech, type Actor } from "./actor";
 import type { DataContext } from "./context";
 
@@ -309,6 +309,7 @@ export async function runMonitor(ctx: MonitorContext, options: MonitorOptions, a
     }),
     ctx.db.delete(healthChecks).where(lt(healthChecks.checked_at, keepFrom)),
     ctx.db.delete(appErrors).where(lt(appErrors.created_at, keepFrom)),
+    ctx.db.delete(missingPages).where(lt(missingPages.last_at, keepFrom)),
     saveIncident(ctx, next),
   ]);
   console.log(JSON.stringify({ event: "health_check", ok, db_ms: db.ms, site_status: site?.status, site_ms: site?.ms, app_ms: site?.appMs, server, job, browser }));
