@@ -80,12 +80,14 @@ test("list screens show their skeleton with the real heading while loading", asy
   await signIn(page, "amit");
   // Hold the Leads request so the loading screen stays up long enough to see.
   await page.goto("/my-day");
+  // Let the sidebar's prefetches settle first, so the held request is the click's.
+  await page.waitForLoadState("networkidle");
   await page.route(/\/leads(\?.*)?$/, async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 800));
+    await new Promise((resolve) => setTimeout(resolve, 1500));
     await route.continue();
   });
   await page.getByRole("link", { name: "Leads", exact: true }).first().click();
-  await expect(page.locator('[aria-busy="true"]').getByRole("heading", { name: "Leads" })).toBeVisible();
+  await expect(page.locator('[aria-busy="true"] h1')).toHaveText("Leads");
   await expect(page.getByRole("heading", { name: "Leads" })).toBeVisible();
   await expect(page.locator('[aria-busy="true"]')).toHaveCount(0, { timeout: 15_000 });
 });
@@ -93,11 +95,9 @@ test("list screens show their skeleton with the real heading while loading", asy
 test("reduced motion: the skeleton and progress bars stand still", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/login");
-  const name = await page.evaluate(() => {
-    const probe = document.createElement("div");
-    probe.className = "motion-skeleton";
-    document.body.append(probe);
-    return getComputedStyle(probe).animationName;
-  });
+  // A probe element with the skeleton class: its animation must be switched off.
+  const name = await page.evaluate(
+    `(() => { const probe = document.createElement("div"); probe.className = "motion-skeleton"; document.body.appendChild(probe); return getComputedStyle(probe).animationName; })()`,
+  );
   expect(name).toBe("none");
 });
