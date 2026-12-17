@@ -262,5 +262,7 @@ describe("families", () => {
     } finally {
       await dispose();
     }
-  });
+    // Starts its own database and applies 26 migrations (~3 s), like the
+    // beforeAll setups that get 60 s; 5 s was too tight on a busy machine.
+  }, 60_000);
 });

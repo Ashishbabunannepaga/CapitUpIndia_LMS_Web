@@ -196,7 +196,6 @@ export const NOT_CONFIGURED =
 
 let session: { cookie: string; csrf: string } | null = null;
 let cached: { at: number; result: OfficeResult } | null = null;
-let inFlight: Promise<OfficeResult> | null = null;
 const reads = new Map<string, { at: number; value: unknown }>();
 
 async function call(cfg: Config, path: string, init: RequestInit = {}, timeout = TIMEOUT_MS): Promise<Response> {
@@ -306,13 +305,14 @@ export async function readOffice(force = false): Promise<OfficeResult> {
     const ttl = force ? MIN_REFRESH_MS : cached.result.status === "ok" ? CACHE_MS : FAILURE_CACHE_MS;
     if (now - cached.at < ttl) return cached.result;
   }
-  // Concurrent page loads in one isolate share a single fetch.
-  inFlight ??= fetchSnapshot(cfg).then((result) => {
-    cached = { at: Date.now(), result };
-    inFlight = null;
-    return result;
-  });
-  return inFlight;
+  // Each request fetches for itself. Sharing one in-flight fetch between
+  // requests breaks on Workers: if the request that started it is cancelled
+  // (a closed tab, an aborted prefetch), the promise can never settle and
+  // every request that joined it fails with "This promise was created by a
+  // request that has since ended". Only settled results are shared (`cached`).
+  const result = await fetchSnapshot(cfg);
+  cached = { at: Date.now(), result };
+  return result;
 }
 
 function required(): Config {
@@ -383,6 +383,5 @@ export const officePortal: OfficeSource = {
 export function resetOfficeCache(): void {
   session = null;
   cached = null;
-  inFlight = null;
   reads.clear();
 }

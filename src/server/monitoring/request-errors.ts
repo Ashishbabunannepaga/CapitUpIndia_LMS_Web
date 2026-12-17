@@ -28,8 +28,32 @@ export function requestErrorScope(): AsyncLocalStorage<RequestErrorScope> {
 type ErrorContext = { routePath?: string; routeType?: string };
 
 /**
- * "TypeError: x is undefined (digest 868380113; render /daily/page)". The
- * digest is the number shown on the error page and in Cloudflare's logs.
+ * The first few frames of an error's stack, shortened to "fn (file:line)":
+ * "ResponseCache.get (handler.mjs:12:3) < handleResponse (handler.mjs:40:9)".
+ * Errors like "This promise was created by a request that has since ended"
+ * say nothing about where they came from; the frames do.
+ */
+export function stackSummary(error: unknown, frames = 6): string | null {
+  if (!(error instanceof Error) || typeof error.stack !== "string") return null;
+  const lines = error.stack
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith("at "))
+    .slice(0, frames)
+    .map((line) =>
+      line
+        .slice(3)
+        .replace(/^async /, "")
+        // Keep the file name, drop the folders: paths are long and say nothing new.
+        .replace(/(\(?)[^\s()]*\/([^/\s()]+)(\)?)$/, "$1$2$3"),
+    );
+  return lines.length ? lines.join(" < ") : null;
+}
+
+/**
+ * "TypeError: x is undefined (digest 868380113; render /daily/page) at
+ * render (page.js:1:200) < ...". The digest is the number shown on the error
+ * page and in Cloudflare's logs; the frames say where it was thrown.
  */
 export function describeRequestError(error: unknown, context?: ErrorContext): string {
   const base = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
@@ -40,5 +64,7 @@ export function describeRequestError(error: unknown, context?: ErrorContext): st
   ]
     .filter(Boolean)
     .join("; ");
-  return (where ? `${base} (${where})` : base).slice(0, 1000);
+  const stack = stackSummary(error);
+  const text = [where ? `${base} (${where})` : base, stack ? `at ${stack}` : null].filter(Boolean).join(" ");
+  return text.slice(0, 1000);
 }
