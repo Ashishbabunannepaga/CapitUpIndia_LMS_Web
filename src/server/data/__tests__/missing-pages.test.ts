@@ -63,15 +63,16 @@ describe("missing pages (404)", () => {
   });
 
   it("stops adding new paths for the day past the cap, but keeps counting known ones", async () => {
-    const statements = [];
-    for (let i = 0; i < MISSING_PATHS_PER_DAY; i++) {
-      statements.push(
-        w.d1
-          .prepare("insert into missing_pages (day, path, bot, hits, first_at, last_at) values ('2026-12-16', ?, 1, 1, ?, ?)")
-          .bind(`GET /scan/${i}`, T0.toISOString(), T0.toISOString()),
-      );
-    }
-    await w.d1.batch(statements);
+    // One statement for all the rows: 500 separate inserts took ~3.5 s against
+    // the 5 s test timeout and failed when the machine was busy.
+    await w.d1
+      .prepare(
+        `with recursive n(i) as (select 0 union all select i + 1 from n where i + 1 < ?)
+         insert into missing_pages (day, path, bot, hits, first_at, last_at)
+         select '2026-12-16', 'GET /scan/' || i, 1, 1, ?, ? from n`,
+      )
+      .bind(MISSING_PATHS_PER_DAY, T0.toISOString(), T0.toISOString())
+      .run();
     await recordMissingPage(w.ctx, hit("/brand-new"), later(1));
     await recordMissingPage(w.ctx, hit("/scan/7"), later(1));
     const n = await w.d1.prepare("select count(*) as n from missing_pages").first<{ n: number }>();
