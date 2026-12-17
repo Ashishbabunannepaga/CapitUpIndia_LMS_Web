@@ -56,7 +56,7 @@ describe("admin alert recipients", () => {
     await expect(setAdminAlertRoute(w.ctx, w.admin, "no_such_alert", { to: [], bell: true, whatsapp: true })).rejects.toThrow();
     await expect(setAdminAlertRoute(w.ctx, w.admin, "daily_missed", { to: ["not-a-person"], bell: true, whatsapp: true })).rejects.toThrow();
     const setup = await adminAlertSetup(w.ctx, w.admin);
-    expect(setup.alerts.map((a) => a.key)).toEqual(["daily_missed", "daily_sent", "closed_won", "system_health", "sign_in_failures"]);
+    expect(setup.alerts.map((a) => a.key)).toEqual(["daily_missed", "daily_sent", "closed_won", "monthly_renewals", "system_health", "sign_in_failures"]);
     expect(setup.team.map((t) => t.full_name)).toContain("Satish Rudra");
   });
 

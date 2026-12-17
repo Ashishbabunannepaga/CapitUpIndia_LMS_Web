@@ -5,6 +5,7 @@ import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, or, s
 import type { BusinessType, PolicyProduct } from "@/lib/database.types";
 import { isIsoDate, startOfBusinessDay, todayInBusinessTz } from "@/lib/dates";
 import { DAILY_ADMIN_PATH, DAILY_DUE_PREFIX, DAILY_MISSED_PREFIX, DAILY_PATH } from "@/lib/daily-updates";
+import { MONTHLY_RENEWALS_PATH, monthlyRenewalsHref, MONTHLY_RENEWALS_PREFIX } from "@/lib/monthly-renewals";
 import { isWorkingTime, lastClosing, officeHoursOn } from "@/lib/working-calendar";
 import { calendarProductLabel } from "@/lib/domain";
 import { toMobileDigits } from "@/lib/mobile";
@@ -81,6 +82,12 @@ export const HELD_RELEASE_MS = 2 * 60 * 60_000;
 export const URGENT_RENEWAL_MS = 24 * 60 * 60_000;
 /** After a "Need update", the next message the person sends (without swiping) answers it, within this window. */
 const ANSWER_WINDOW_MS = 2 * 60 * 60_000;
+
+/** The body cut to fit WhatsApp with its link kept at the end. */
+function withLink(body: string, link: string, max = 900): string {
+  const tail = `\nOpen: ${link}`;
+  return body.length + tail.length <= max ? `${body}${tail}` : `${body.slice(0, max - tail.length - 3)}...${tail}`;
+}
 
 /** A 10-digit Indian mobile (+91, 91 or 0 in front is fine), stored with 91 in front for WhatsApp. */
 export function normalizeWhatsAppPhone(input: string): string {
@@ -166,6 +173,8 @@ export async function sendWhatsAppAlerts(ctx: DataContext, send: WhatsAppSender,
         // Daily update reminders to agents (only on the day they were made) and the missed list to reviewers.
         and(isNull(notifications.task_id), isNull(notifications.lead_id), title(DAILY_DUE_PREFIX), gte(notifications.created_at, startOfBusinessDay(today))),
         and(isNull(notifications.task_id), isNull(notifications.lead_id), title(DAILY_MISSED_PREFIX)),
+        // The 1st-of-month list of the person's renewals that month.
+        and(isNull(notifications.task_id), isNull(notifications.lead_id), title(MONTHLY_RENEWALS_PREFIX)),
         // Admin alerts routed to WhatsApp on Admin > Alert recipients (one turned off there is already settled).
         and(isNull(notifications.task_id), eq(notifications.via_whatsapp, true)),
       )
@@ -227,6 +236,9 @@ export async function sendWhatsAppAlerts(ctx: DataContext, send: WhatsAppSender,
     // A daily update reminder or missed list carries the page's link.
     const daily = reminder && n.lead_id === null && (n.title.startsWith(DAILY_DUE_PREFIX) || n.title.startsWith(DAILY_MISSED_PREFIX));
     const dailyLink = appUrl ? `${appUrl.replace(/\/$/, "")}${n.title.startsWith(DAILY_DUE_PREFIX) ? DAILY_PATH : DAILY_ADMIN_PATH}` : "";
+    // The monthly renewals digest (the person's own, or the team summary) carries the page's link.
+    const monthly = reminder && n.lead_id === null && monthlyRenewalsHref(n.title) !== null;
+    const monthlyLink = appUrl ? `${appUrl.replace(/\/$/, "")}${MONTHLY_RENEWALS_PATH}` : "";
     const result = await send({
       to: n.phone!,
       title: n.title,
@@ -236,7 +248,9 @@ export async function sendWhatsAppAlerts(ctx: DataContext, send: WhatsAppSender,
           ? `${n.body}\nOpen: ${leadUrl(appUrl, n.lead_id!)}`.slice(0, 900)
           : daily && dailyLink
             ? `${n.body}\nOpen: ${dailyLink}`.slice(0, 900)
-            : n.body,
+            : monthly && monthlyLink
+              ? withLink(n.body, monthlyLink)
+              : n.body,
       taskId: n.task_id ?? 0,
       ...(reminder ? { buttons: [`seen:${n.id}`, `later:${n.id}`] as [string, string] } : {}),
     });

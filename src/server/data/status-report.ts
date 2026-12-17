@@ -23,6 +23,8 @@ export type StatusReportRow = {
   due_date: string | null;
   /** What happened on that date: a past year's result ("Closed Lost", "Missed renewal", "Renewed"...), or Upcoming / Overdue. */
   result: string;
+  /** "open": the lead's current renewal date; "closed": a past year's, kept on the calendar as done. */
+  cycle: "open" | "closed";
   client_name: string;
   group_name: string | null;
   business_type: string;
@@ -60,6 +62,8 @@ export async function statusReport(
   actor: Actor,
   filters: StatusReportFilters,
   today: string = todayInBusinessTz(),
+  /** A date range (inclusive) in place of the filters' window, e.g. one calendar month. */
+  dates?: { from: string; to: string },
 ): Promise<{ rows: StatusReportRow[]; truncated: boolean }> {
   const dueDate = sql<string>`case when ${events.milestone} = 'DUE' then ${leads.renewal_date} else substr(${events.milestone}, ${DONE_MILESTONE_PREFIX.length + 1}, 10) end`;
   const leadWhere: (SQL | undefined)[] = [
@@ -68,7 +72,7 @@ export async function statusReport(
     filters.business ? eq(leads.business_type, filters.business) : undefined,
     isAdmin(actor) && filters.agent ? (filters.agent === "unassigned" ? isNull(leads.assigned_agent_id) : ownedBy(filters.agent)) : undefined,
   ];
-  const range = windowRange(filters.window, today, addDays);
+  const range = dates ?? windowRange(filters.window, today, addDays);
   const columns = {
     lead_id: leads.id,
     client_name: leads.client_name,
@@ -128,6 +132,7 @@ export async function statusReport(
     ...dueRows.map(({ milestone, title, ...r }) => ({
       ...r,
       agent_name: r.agent_name ?? "Unassigned",
+      cycle: milestone === "DUE" ? ("open" as const) : ("closed" as const),
       result:
         milestone === "DUE"
           ? r.due_date && r.due_date < today
@@ -137,7 +142,7 @@ export async function statusReport(
             : "Upcoming"
           : (title.split(":")[0] ?? "Done"),
     })),
-    ...undated.map((r) => ({ ...r, agent_name: r.agent_name ?? "Unassigned", due_date: null, result: "No renewal date" })),
+    ...undated.map((r) => ({ ...r, agent_name: r.agent_name ?? "Unassigned", due_date: null, cycle: "open" as const, result: "No renewal date" })),
   ];
   return { rows: rows.slice(0, STATUS_REPORT_LIMIT), truncated: rows.length > STATUS_REPORT_LIMIT };
 }
