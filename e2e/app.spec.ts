@@ -285,7 +285,8 @@ test("the admin adds a person who can then sign in, and disabling them shuts the
   await expect(ravi).toHaveURL(/\/my-day/);
 
   const row = page.getByRole("row").filter({ hasText: "ravi@e2e.test" });
-  await row.getByRole("button", { name: "Disable" }).click();
+  // Disable is press-and-hold (hold to confirm).
+  await row.getByRole("button", { name: "Disable" }).click({ delay: 1300 });
   await expect(row.getByText("Disabled")).toBeVisible();
 
   // Their open session ends on the next request.

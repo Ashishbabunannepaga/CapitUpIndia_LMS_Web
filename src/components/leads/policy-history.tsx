@@ -5,13 +5,13 @@ import { AlertTriangle, CheckCircle2, FileText, Hand, Loader2, RefreshCw, Repeat
 
 import { deleteLeadTransaction } from "@/app/(app)/leads/actions";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { formatDate, formatDateTime } from "@/lib/dates";
 import type { PolicyCheck } from "@/lib/policy-check";
 import { safeAction } from "@/lib/safe-action";
 import { cn } from "@/lib/utils";
 
 import { PolicyChecks } from "./policy-close";
+import { HoldToConfirmButton } from "@/components/motion/hold-to-confirm";
 
 export type PolicyHistoryRow = {
   id: number;
@@ -106,14 +106,14 @@ export function PolicyHistory({ leadId, rows, isAdmin }: { leadId: number; rows:
                   ) : null}
                 </div>
                 {isAdmin ? (
-                  <Button
-                    type="button"
+                  <HoldToConfirmButton
                     variant="ghost"
                     size="icon"
                     aria-label="Delete this policy year"
                     disabled={pending}
-                    onClick={() => {
-                      if (!window.confirm("Delete this policy year from the history? The policy file stays in storage.")) return;
+                    hint="Hold to delete"
+                    confirmText="Delete this policy year from the history? The policy file stays in storage."
+                    onConfirm={() => {
                       setError(null);
                       startTransition(async () => {
                         const result = await safeAction(() => deleteLeadTransaction(row.id));
@@ -122,7 +122,7 @@ export function PolicyHistory({ leadId, rows, isAdmin }: { leadId: number; rows:
                     }}
                   >
                     <Trash2 />
-                  </Button>
+                  </HoldToConfirmButton>
                 ) : null}
               </div>
               <dl className="mt-2 grid gap-x-6 gap-y-2 sm:grid-cols-3">

@@ -39,6 +39,7 @@ import {
 } from "@/lib/domain";
 import { safeAction } from "@/lib/safe-action";
 import { cn } from "@/lib/utils";
+import { ProgressButton } from "@/components/motion/progress-button";
 
 type Agent = { id: string; full_name: string };
 type GroupChoice = { id: number; name: string; kind?: "company" | "family"; companies: number };
@@ -1048,10 +1049,9 @@ export function LeadForm({
             <Link href={lead ? `/leads/${lead.id}` : "/leads"}>Cancel</Link>
           </Button>
         )}
-        <Button type="submit" disabled={pending}>
-          {pending ? <Loader2 className="animate-spin" /> : null}
+        <ProgressButton type="submit" pending={pending}>
           {mode === "edit" ? "Save changes" : drafts.length > 0 ? `Save lead with ${drafts.length + 1} policy cards` : "Save lead"}
-        </Button>
+        </ProgressButton>
       </div>
     </form>
   );

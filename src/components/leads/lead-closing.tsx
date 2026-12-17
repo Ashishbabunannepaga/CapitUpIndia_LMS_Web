@@ -48,8 +48,8 @@ export function VerifyRenewalDialog({
   return (
     <Dialog.Root open={open} onOpenChange={(next) => (next ? null : onCancel())}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 animate-in bg-black/40 fade-in" />
-        <Dialog.Content className="fixed top-1/2 left-1/2 z-50 w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl border bg-card p-5 shadow-lift">
+        <Dialog.Overlay className="motion-overlay fixed inset-0 z-50 bg-black/40" />
+        <Dialog.Content className="motion-dialog fixed top-1/2 left-1/2 z-50 w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl border bg-card p-5 shadow-lift">
           <div className="mb-3 flex items-start justify-between gap-3">
             <div className="space-y-1">
               <Dialog.Title className="font-semibold">Verify the next renewal date</Dialog.Title>
@@ -217,8 +217,8 @@ export function LostReasonDialog({
   return (
     <Dialog.Root open={open} onOpenChange={(next) => (next ? null : onCancel())}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 animate-in bg-black/40 fade-in" />
-        <Dialog.Content className="fixed top-1/2 left-1/2 z-50 w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl border bg-card p-5 shadow-lift">
+        <Dialog.Overlay className="motion-overlay fixed inset-0 z-50 bg-black/40" />
+        <Dialog.Content className="motion-dialog fixed top-1/2 left-1/2 z-50 w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl border bg-card p-5 shadow-lift">
           <div className="mb-3 flex items-start justify-between gap-3">
             <div className="space-y-1">
               <Dialog.Title className="font-semibold">Why was {clientName ? clientName : "this lead"} lost?</Dialog.Title>

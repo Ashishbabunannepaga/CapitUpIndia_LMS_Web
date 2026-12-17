@@ -11,6 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { cardFormData, prepareCardImages } from "@/lib/card-image";
 import { isPolicyFileType, readPolicyDocument, type IntakeStage } from "@/lib/policy-intake-client";
 import { cn } from "@/lib/utils";
+import { PillGlide } from "@/components/motion/pill-glide";
 
 export type IntakeMode = "ai" | "manual";
 
@@ -39,6 +40,7 @@ function ModeSwitch({ mode, onChange }: { mode: IntakeMode; onChange: (mode: Int
   ];
   return (
     <div role="tablist" aria-label="How to add the lead" className="inline-flex items-center gap-1 rounded-lg border bg-card p-1">
+      <PillGlide className="bg-accent" />
       {tabs.map((tab) => (
         <button
           key={tab.mode}

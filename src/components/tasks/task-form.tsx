@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useTransition } from "react";
-import { CalendarClock, Link2, ListTodo, Loader2, Plus, Save, Users, X } from "lucide-react";
+import { CalendarClock, Link2, ListTodo, Plus, Save, Users, X } from "lucide-react";
 
 import { createTask, findLeadsForTask, updateTask } from "@/app/(app)/my-day/actions";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { EVENT_KIND_LABELS, EVENT_KINDS, type EventKind } from "@/lib/domain";
 import { safeAction } from "@/lib/safe-action";
 import { cn } from "@/lib/utils";
+import { ProgressButton } from "@/components/motion/progress-button";
 
 export type LeadRef = { id: number; client_name: string };
 
@@ -291,10 +292,10 @@ export function TaskForm({
             Cancel
           </Button>
         ) : null}
-        <Button type="submit" disabled={pending}>
-          {pending ? <Loader2 className="animate-spin" /> : editing ? <Save /> : <CalendarClock />}
+        <ProgressButton type="submit" pending={pending}>
+          {pending ? null : editing ? <Save /> : <CalendarClock />}
           {editing ? "Save changes" : kind === "meeting" ? "Add meeting" : "Add task"}
-        </Button>
+        </ProgressButton>
       </div>
       {error ? (
         <p role="alert" className="text-xs text-destructive">

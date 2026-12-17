@@ -20,6 +20,7 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { accessOf } from "@/lib/navigation";
 import { safeAction } from "@/lib/safe-action";
+import { HoldToConfirmButton } from "@/components/motion/hold-to-confirm";
 
 function Feedback({ result }: { result: TeamResult | null }) {
   if (!result) return null;
@@ -139,14 +140,21 @@ export function MemberControls({
           <option value="ADMIN">Admin</option>
           {viewerIsTech ? <option value="TECH">Tech team</option> : null}
         </NativeSelect>
-        {isSelf ? null : (
-          <Button
+        {isSelf ? null : member.is_active ? (
+          // Disabling signs someone out of the LMS: press and hold, so it is never a misclick.
+          <HoldToConfirmButton
             size="sm"
             variant="outline"
             disabled={pending}
-            onClick={() => (member.is_active ? startDisable() : act(() => changeMemberActive(member.id, true)))}
+            hint="Hold to disable"
+            confirmText={`Disable ${member.full_name}? They are signed out and can't sign in until enabled again.`}
+            onConfirm={startDisable}
           >
-            {member.is_active ? "Disable" : "Enable"}
+            Disable
+          </HoldToConfirmButton>
+        ) : (
+          <Button size="sm" variant="outline" disabled={pending} onClick={() => act(() => changeMemberActive(member.id, true))}>
+            Enable
           </Button>
         )}
         <Button size="sm" variant="ghost" disabled={pending} onClick={() => setResetting((open) => !open)}>
