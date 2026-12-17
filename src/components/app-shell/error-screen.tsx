@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { AlertTriangle, RotateCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { isStaleBuildError, reportClientError } from "@/lib/safe-action";
+import { canAutoRetry, claimAutoRetry, isServerRenderError, isStaleBuildError, reportClientError } from "@/lib/safe-action";
 
 // One automatic reload per tab per minute, so a page that keeps failing
 // shows this screen instead of reloading forever.
@@ -31,8 +31,9 @@ function markReload() {
 /**
  * Shown when part of the app fails to render (src/app/error.tsx,
  * src/app/(app)/error.tsx, src/app/global-error.tsx). A tab running code from
- * before the latest deploy reloads itself once; anything else is reported to
- * the server log and offered "Try again".
+ * before the latest deploy reloads itself once, and a page the server failed
+ * to render is asked for once more on its own (once a minute); anything else
+ * is reported to the server log and offered "Try again".
  */
 export function ErrorScreen({
   error,
@@ -54,6 +55,14 @@ export function ErrorScreen({
       ? String(error.digest)
       : null;
 
+  // Read only here; the effect below claims the retry. After a retry that
+  // fails too, the claim is fresh and the screen below shows.
+  const retrying =
+    !reloading &&
+    typeof window !== "undefined" &&
+    isServerRenderError(error) &&
+    canAutoRetry();
+
   useEffect(() => {
     if (reloading) {
       markReload();
@@ -61,7 +70,17 @@ export function ErrorScreen({
       return;
     }
     reportClientError(error, "page");
-  }, [error, reloading]);
+    if (isServerRenderError(error) && claimAutoRetry()) retry();
+  }, [error, reloading, retry]);
+
+  if (retrying) {
+    return (
+      <div className="flex min-h-[50vh] items-center justify-center p-6 text-sm text-muted-foreground">
+        <RotateCw className="mr-2 size-4 animate-spin" />
+        Loading again…
+      </div>
+    );
+  }
 
   if (reloading) {
     return (

@@ -5,7 +5,7 @@ vi.mock("server-only", () => ({}));
 import { onRequestError } from "../../../instrumentation";
 import { alertSender, configuredChannels, healthUrl, probeSite, serverTiming } from "../../monitoring/alerts";
 import { HEALTH_PATH, healthResponse } from "../../monitoring/health";
-import { describeRequestError, requestErrorScope, type RequestErrorScope } from "../../monitoring/request-errors";
+import { describeRequestError, requestErrorScope, stackSummary, type RequestErrorScope } from "../../monitoring/request-errors";
 import { recordFailedRequest } from "../../../worker/errors";
 import { D1_BUSY_RETRY_MS, isD1ImportBusy, message as jobErrorText, runJob, runScheduled } from "../../../worker/scheduled";
 import { AccessDeniedError } from "../errors";
@@ -230,7 +230,8 @@ describe("recordAppError", () => {
         { routerKind: "App Router", routePath: "/daily/page", routeType: "render", renderSource: "server-rendering", revalidateReason: undefined },
       ),
     );
-    expect(scope.errors).toEqual(["TypeError: Cannot read properties of undefined (reading 'labels') (digest 868380113; render /daily/page)"]);
+    expect(scope.errors).toHaveLength(1);
+    expect(scope.errors[0]).toMatch(/^TypeError: Cannot read properties of undefined \(reading 'labels'\) \(digest 868380113; render \/daily\/page\) at /);
     await recordFailedRequest(env, new Request("https://lms.example.test/daily"), 500, scope.errors);
     // A page that still answered (an error boundary caught it) is saved without a status.
     await recordFailedRequest(env, new Request("https://lms.example.test/leads"), 200, ["Error: partial"]);
@@ -239,6 +240,26 @@ describe("recordAppError", () => {
       { path: "GET /daily", status: 500, message: scope.errors[0] },
       { path: "GET /leads", status: null, message: "Error: partial" },
     ]);
+  });
+
+  it("adds where the error was thrown, so a bare runtime message can be traced", () => {
+    // The 17 Dec /my-day 500 said only "This promise was created by a request
+    // that has since ended" with no hint of which code shared the promise.
+    const err = new Error("This promise was created by a request that has since ended, so it can never settle.");
+    err.stack = [
+      `Error: ${err.message}`,
+      "    at async ResponseCache.get (file:///bundle/.open-next/server-functions/default/handler.mjs:120:45)",
+      "    at async AppPageRouteModule.handleResponse (/bundle/handler.mjs:300:12)",
+      "    at handler.mjs:400:1",
+      "    at worker.js:9:9",
+    ].join("\n");
+    expect(stackSummary(err)).toBe(
+      "ResponseCache.get (handler.mjs:120:45) < AppPageRouteModule.handleResponse (handler.mjs:300:12) < handler.mjs:400:1 < worker.js:9:9",
+    );
+    expect(describeRequestError(err, { routeType: "render", routePath: "/my-day" })).toBe(
+      `Error: ${err.message} (render /my-day) at ${stackSummary(err)}`,
+    );
+    expect(stackSummary("plain")).toBeNull();
   });
 
   it("describes errors without a digest or route, and caps the length", () => {
