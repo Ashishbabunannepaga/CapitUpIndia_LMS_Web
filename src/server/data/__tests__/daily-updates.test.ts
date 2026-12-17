@@ -52,6 +52,10 @@ beforeAll(async () => {
   // Asha (w.admin) is the tech team; Bina is a plain admin; Ravi a third agent.
   boss = await createUser(w.ctx, w.admin, { email: "bina@capitup.test", fullName: "Bina Boss", password: PASSWORD, role: "ADMIN" });
   ravi = await createUser(w.ctx, w.admin, { email: "ravi@capitup.test", fullName: "Ravi Agent", password: PASSWORD });
+  // The tests use fixed December 2026 dates, and someone only owes updates for
+  // days after they joined: date everyone's account before those days, so the
+  // suite doesn't start failing once the real clock passes them.
+  await w.ctx.db.update(profiles).set({ created_at: "2026-11-01T00:00:00.000Z" });
 });
 afterAll(async () => {
   await w.dispose();
