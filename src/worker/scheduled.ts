@@ -19,6 +19,7 @@ import { generate } from "@/lib/ai/client";
 import { MAX_OUTPUT_TOKENS, MODEL_CHAINS } from "@/lib/ai/models";
 import { dayPlanPrompt, teamRiskPrompt } from "@/lib/ai/prompts";
 import { sendDayPlans, type PlanWriter } from "@/server/data/day-plan";
+import { sendMonthlyRenewalDigests } from "@/server/data/monthly-renewals";
 import { runPlaybooks } from "@/server/data/playbooks";
 import { winBackLostLeads } from "@/server/data/win-back";
 import { purgeDeletedLeads } from "@/server/data/data-safety";
@@ -114,6 +115,7 @@ export const DAILY_JOBS = {
   dailyReport: { name: "daily_report", at: "09:00" },
   binPurge: { name: "bin_purge", at: "09:10" },
   awaitingPolicy: { name: "awaiting_policy", at: "10:00", until: "19:00" },
+  monthlyRenewals: { name: "monthly_renewals", at: "09:30", until: "19:00" },
   dailyUpdateFirst: { name: "daily_update_first", at: "17:00", until: "20:30" },
   dailyUpdateLast: { name: "daily_update_last", at: "20:30", until: "23:59" },
   dailyUpdateMissed: { name: "daily_update_missed", at: "00:05", until: "10:00" },
@@ -149,7 +151,8 @@ async function runDailyJob(
  * leads whose CapitUp app user withdrew consent; every 5 minutes run the
  * health check (src/server/data/monitoring.ts); and once a day (DAILY_JOBS,
  * with catch-up) send day plans and the monitoring report at 09:00 IST, empty
- * the bin, remind owners of deals awaiting their policy, and run the daily
+ * the bin, remind owners of deals awaiting their policy, send the 1st-of-month
+ * renewals digest (09:30), and run the daily
  * update reminders (17:00, 20:30) and missed list (00:05).
  */
 export async function runScheduled(env: CloudflareEnv, at = new Date(), deps: ScheduledDeps = {}): Promise<void> {
@@ -298,6 +301,12 @@ export async function runScheduled(env: CloudflareEnv, at = new Date(), deps: Sc
     await runDailyJob(ctx, at, runs, DAILY_JOBS.awaitingPolicy, { label: "Awaiting-policy reminders", path: "Awaiting policy reminders", sleep }, async () => {
       const nudged = await nudgeAwaitingPolicy(ctx, at);
       if (nudged > 0) console.log(`Sent ${nudged} awaiting-policy reminder(s).`);
+    });
+
+    // On the 1st of the month: each owner's renewals due that month, and the team summary for admins.
+    await runDailyJob(ctx, at, runs, DAILY_JOBS.monthlyRenewals, { label: "Monthly renewals digest", path: "Monthly renewals digest", sleep }, async () => {
+      const sent = await sendMonthlyRenewalDigests(ctx, at);
+      if (sent > 0) console.log(`Sent ${sent} monthly renewal digest(s).`);
     });
 
     // Daily update desk: remind agents at 17:00 and 20:30 India time; just

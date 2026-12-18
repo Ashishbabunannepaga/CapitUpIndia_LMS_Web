@@ -8,6 +8,7 @@ import {
   ArchiveRestore,
   Activity,
   BarChart3,
+  CalendarCheck,
   CalendarClock,
   CopyCheck,
   FileSpreadsheet,
@@ -112,6 +113,12 @@ export const NAV_SECTIONS: NavSection[] = [
         href: "/calendar",
         icon: CalendarClock,
         description: "Renewal due dates, meetings and follow-up tasks by day and week.",
+      },
+      {
+        title: "Renewals this month",
+        href: "/renewals",
+        icon: CalendarCheck,
+        description: "Every renewal in the month as a checklist: renewed, still due, overdue. Admins see it per agent.",
       },
       {
         title: "Add lead",

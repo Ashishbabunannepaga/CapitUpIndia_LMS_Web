@@ -58,6 +58,13 @@ export const ADMIN_ALERTS = {
     bell: true,
     whatsapp: true,
   },
+  monthly_renewals: {
+    label: "Renewals this month (team)",
+    about: "On the 1st of each month at 09:30, how many renewals each agent has due that month and the premium at stake. Each agent also gets their own list.",
+    fallback: "admins",
+    bell: true,
+    whatsapp: true,
+  },
   system_health: {
     label: "System health",
     about: "When the site or database stops answering, errors pile up, or it recovers. Outside channels (ntfy, Telegram) are set on System health.",
