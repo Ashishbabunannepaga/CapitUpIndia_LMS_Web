@@ -192,11 +192,36 @@ describe("changing tasks", () => {
     expect((await bell(w.admin.id, task.id)).map((n) => n.title)).toContain("Amit Agent is blocked on: Chase policy copy");
     expect((await pinnedTasks(w.ctx, w.admin)).some((p) => p.id === task.id)).toBe(true);
 
-    await setWorkTaskStatus(w.ctx, w.amit, task.id, "done");
+    // An admin's task is closed by that admin, not by the agent doing it.
+    await expect(setWorkTaskStatus(w.ctx, w.amit, task.id, "done")).rejects.toThrow(/Only Asha Admin can close this task/);
+    expect((await getTaskThread(w.ctx, w.amit, task.id))?.can).toMatchObject({ status: true, close: false });
+    expect((await getTaskThread(w.ctx, w.admin, task.id))?.can).toMatchObject({ status: true, close: true });
+    await setWorkTaskStatus(w.ctx, w.admin, task.id, "done");
     const [row] = await w.ctx.db.select().from(workTasks).where(eq(workTasks.id, task.id));
+    expect(row.status).toBe("done");
     expect(row.completed_at).not.toBeNull();
     expect((await pinnedTasks(w.ctx, w.amit)).some((p) => p.id === task.id)).toBe(false);
+    // Once closed, only the admin who gave it reopens it.
+    await expect(setWorkTaskStatus(w.ctx, w.amit, task.id, "in_progress")).rejects.toThrow(/can reopen this task/);
     await expect(setWorkTaskStatus(w.ctx, w.neha, task.id, "todo")).rejects.toBeInstanceOf(InvalidInputError);
+    await setWorkTaskStatus(w.ctx, w.admin, task.id, "todo");
+    expect((await getTaskThread(w.ctx, w.admin, task.id))?.task.status).toBe("todo");
+  });
+
+  it("keeps the old close rules for personal tasks and tasks an agent gave", async () => {
+    // Personal to-do: its owner closes it.
+    const mine = await createWorkTask(w.ctx, w.amit, { title: "Call back Ravi" });
+    expect((await getTaskThread(w.ctx, w.amit, mine.id))?.can.close).toBe(true);
+    await setWorkTaskStatus(w.ctx, w.amit, mine.id, "done");
+
+    // Agent to agent: the assignee may close it, and the giver hears about it.
+    const peer = await createWorkTask(w.ctx, w.neha, { title: "Share the quote sheet", assignee_id: w.amit.id });
+    await setWorkTaskStatus(w.ctx, w.amit, peer.id, "done");
+    expect((await bell(w.neha.id, peer.id)).map((n) => n.title)).toContain("Amit Agent finished: Share the quote sheet");
+
+    // An admin's own task given to themselves is theirs to close.
+    const self = await createWorkTask(w.ctx, w.admin, { title: "Review renewals", assignee_id: w.admin.id });
+    await setWorkTaskStatus(w.ctx, w.admin, self.id, "done");
   });
 
   it("lets admins edit, retag and hand a task to someone else", async () => {

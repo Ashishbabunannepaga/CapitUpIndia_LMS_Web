@@ -219,7 +219,18 @@ export function MarkRead({ taskId, latest }: { taskId: number; latest: number })
   return null;
 }
 
-export function StatusButtons({ taskId, status }: { taskId: number; status: TaskStatus }) {
+export function StatusButtons({
+  taskId,
+  status,
+  canClose = true,
+  closer = null,
+}: {
+  taskId: number;
+  status: TaskStatus;
+  /** False when only the admin who gave the task may close (or reopen) it. */
+  canClose?: boolean;
+  closer?: string | null;
+}) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -237,10 +248,16 @@ export function StatusButtons({ taskId, status }: { taskId: number; status: Task
     });
   }
 
+  const who = closer || "the admin who gave it";
+  if (!canClose && status === "done") {
+    return <p className="text-sm text-muted-foreground">Closed. Only {who} can reopen it.</p>;
+  }
+  const choices = canClose ? TASK_STATUSES : TASK_STATUSES.filter((s) => s !== "done");
+
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap gap-1.5" role="group" aria-label="Status">
-        {TASK_STATUSES.map((s) => (
+        {choices.map((s) => (
           <Button
             key={s}
             size="sm"
@@ -270,6 +287,11 @@ export function StatusButtons({ taskId, status }: { taskId: number; status: Task
             </Button>
           </div>
         </div>
+      ) : null}
+      {!canClose ? (
+        <p className="text-xs text-muted-foreground">
+          Only {who} can close this task. Say in the chat when it&apos;s finished.
+        </p>
       ) : null}
       {error ? <p className="text-xs text-destructive">{error}</p> : null}
     </div>

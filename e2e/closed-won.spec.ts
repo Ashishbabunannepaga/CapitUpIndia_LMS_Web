@@ -54,7 +54,7 @@ test("the calendar names the renewal by its product, not GMC", async ({ page }) 
   await signIn(page, "amit");
   await page.goto("/calendar");
   await expect(page.getByRole("button", { name: "Corporate Renewal" })).toBeVisible();
-  if (due.slice(0, 7) !== today.slice(0, 7)) await page.getByRole("button", { name: "Next month" }).click();
+  if (due.slice(0, 7) !== today.slice(0, 7)) await page.getByRole("link", { name: "Next month" }).click();
   // The day cell's tile says "1 Fire", not "1 GMC".
   await page.getByRole("button").filter({ hasText: /\d Fire/ }).first().click();
   await expect(page.getByText(/Fire · Corporate Renewal/)).toBeVisible();

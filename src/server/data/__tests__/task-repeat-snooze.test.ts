@@ -36,9 +36,10 @@ describe("repeating and snoozed tasks", () => {
   it("creates the next one once when done, even if reopened and done again", async () => {
     const due = new Date(Date.now() + 3_600_000).toISOString();
     const task = await createWorkTask(w.ctx, w.admin, { title: "Weekly pipeline", repeat: "weekly", due_at: due, assignee_id: w.amit.id, tags: "review" });
-    await setWorkTaskStatus(w.ctx, w.amit, task.id, "done");
-    await setWorkTaskStatus(w.ctx, w.amit, task.id, "todo");
-    await setWorkTaskStatus(w.ctx, w.amit, task.id, "done");
+    // The admin who gave it closes (and reopens) it.
+    await setWorkTaskStatus(w.ctx, w.admin, task.id, "done");
+    await setWorkTaskStatus(w.ctx, w.admin, task.id, "todo");
+    await setWorkTaskStatus(w.ctx, w.admin, task.id, "done");
     const copies = (await listTasks(w.ctx, w.amit)).filter((t) => t.title === "Weekly pipeline" && t.id !== task.id);
     expect(copies).toHaveLength(1);
     expect(copies[0]).toMatchObject({ repeat: "weekly", status: "todo", assignee_id: w.amit.id, created_by: w.admin.id, tags: ["review"] });
