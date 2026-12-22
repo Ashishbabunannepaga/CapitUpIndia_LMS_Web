@@ -78,9 +78,12 @@ describe("WhatsApp task alerts", () => {
     let row = await w.ctx.db.query.workTasks.findFirst({ where: eq(workTasks.id, task.id) });
     expect(row?.snoozed_until).toBeTruthy();
     const [n] = await w.ctx.db.select().from(notifications).where(eq(notifications.whatsapp_msg_id, "wamid.1"));
-    expect(await handleWhatsAppReply(w.ctx, { from: "919876543210", text: "done", contextId: n.whatsapp_msg_id! })).toMatch(/Done/);
+    // An admin's task is closed only by that admin, so Done from the agent is refused with the reason.
+    expect(await handleWhatsAppReply(w.ctx, { from: "919876543210", text: "done", contextId: n.whatsapp_msg_id! })).toMatch(
+      /^Only Asha Admin can close this task/,
+    );
     row = await w.ctx.db.query.workTasks.findFirst({ where: eq(workTasks.id, task.id) });
-    expect(row?.status).toBe("done");
+    expect(row?.status).toBe("todo");
   });
 
   it("sends only task assignments, renewal steps, new lead owners, Closed Won, daily updates and policy pending; every other bell item stays off WhatsApp", async () => {
@@ -210,9 +213,9 @@ describe("WhatsApp messages from the team", () => {
     expect(m.body).toBe("Spoke to them, claim form sent");
 
     const done = { ...helpers, transcribe: async () => "Done." };
-    expect(await handleWhatsAppReply(w.ctx, { from: AMIT, audioId: "124", contextId: wamid }, done)).toMatch(/^Done/);
+    expect(await handleWhatsAppReply(w.ctx, { from: AMIT, audioId: "124", contextId: wamid }, done)).toMatch(/^Only Asha Admin can close/);
     const row = await w.ctx.db.query.workTasks.findFirst({ where: eq(workTasks.id, task.id) });
-    expect(row?.status).toBe("done");
+    expect(row?.status).not.toBe("done");
   });
 
   it("creates tasks from a message under the app's rules", async () => {

@@ -105,7 +105,7 @@ export default async function TaskPage({ params }: PageProps<"/tasks/[id]">) {
           {can.status ? (
             <section className="surface p-4">
               <h2 className="mb-2 text-sm font-medium">Status</h2>
-              <StatusButtons taskId={task.id} status={task.status} />
+              <StatusButtons taskId={task.id} status={task.status} canClose={can.close} closer={thread.giver_name} />
             </section>
           ) : null}
           {task.assignee_id === actor.id && task.status !== "done" && task.due_at ? (

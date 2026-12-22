@@ -39,6 +39,9 @@ import { AccessDeniedError, InvalidInputError } from "./errors";
 //     (peer to peer); a task an agent gives an admin is marked `raised`.
 //   * The giver edits an assigned task; its assignee moves its status and
 //     talks in the thread. Anyone who sees a task can write in it.
+//   * A task an admin gave someone else is closed (Done) only by that admin:
+//     the assignee moves it between To do, In progress and Blocked and says
+//     in the thread when it is finished. Once closed, only that admin reopens it.
 
 export type WorkTask = typeof workTasks.$inferSelect;
 export type TaskMessage = typeof workTaskMessages.$inferSelect;
@@ -87,12 +90,31 @@ function canSetStatus(actor: Actor, task: WorkTask): boolean {
   return task.assignee_id === actor.id || canEdit(actor, task);
 }
 
+/**
+ * Whether the caller may close (or reopen) a task. `adminGiven` is true when
+ * an admin gave the task to someone else (see `givenByAdmin`): then only that
+ * admin may close it.
+ */
+function canClose(actor: Actor, task: WorkTask, adminGiven: boolean): boolean {
+  if (!canSetStatus(actor, task)) return false;
+  return !adminGiven || task.created_by === actor.id;
+}
+
+/** True when an admin gave this task to someone else, so only that admin closes it. */
+async function givenByAdmin(ctx: DataContext, task: WorkTask): Promise<boolean> {
+  if (task.kind !== "assigned" || !task.created_by || task.created_by === task.assignee_id) return false;
+  const giver = await ctx.db.query.profiles.findFirst({ columns: { role: true }, where: eq(profiles.id, task.created_by) });
+  return giver?.role === "ADMIN";
+}
+
 /** What the caller may do with a task, for the screens to show the right buttons. */
-export function taskPermissions(actor: Actor, task: WorkTask) {
+export function taskPermissions(actor: Actor, task: WorkTask, adminGiven = false) {
   const edit = canEdit(actor, task);
   return {
     edit,
     status: canSetStatus(actor, task),
+    /** May mark it Done (or reopen it once done). */
+    close: canClose(actor, task, adminGiven),
     nudge: task.kind === "assigned" && edit && task.assignee_id !== actor.id && task.status !== "done",
     delete: edit,
     // Whoever may edit a task can hand it to anyone on the team.
@@ -241,7 +263,7 @@ export async function getTaskThread(ctx: DataContext, actor: Actor, id: number):
   return {
     task,
     messages,
-    can: taskPermissions(actor, task),
+    can: taskPermissions(actor, task, await givenByAdmin(ctx, task)),
     giver_name: task.created_by_name || null,
   };
 }
@@ -648,6 +670,14 @@ export async function setWorkTaskStatus(
   const task = await findVisible(ctx, actor, id);
   if (!canSetStatus(actor, task)) throw new AccessDeniedError("You can't change this task's status.");
   if (task.status === status) return;
+  if ((status === "done" || task.status === "done") && !canClose(actor, task, await givenByAdmin(ctx, task))) {
+    const giver = task.created_by_name || "the admin who gave it";
+    throw new AccessDeniedError(
+      status === "done"
+        ? `Only ${giver} can close this task. Say in the task chat that it's finished and they'll close it.`
+        : `Only ${giver} can reopen this task.`,
+    );
+  }
   const text = (note ?? "").trim();
   if (text.length > MESSAGE_MAX) throw new InvalidInputError("Keep the note under 4,000 characters.");
   const now = new Date().toISOString();
