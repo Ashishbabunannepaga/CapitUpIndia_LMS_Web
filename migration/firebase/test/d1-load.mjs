@@ -191,7 +191,11 @@ ok("renewal milestones match what the app makes for a new lead", () => {
   assert.ok(rows.every((r) => r.agent === renewal.assigned_agent_id));
   assert.equal(
     one("select renewal_date || '/' || (select count(*) from events e where e.lead_id = l.id and e.is_system_generated) v from leads l where client_name = 'Jan First Ltd'").v,
-    `2027-01-01/${expected.length}`,
+    // Count Jan First's own reminders: its milestones fall on different days than Renee's,
+    // so near the end of the year one can already be past for one lead and not the other.
+    `2027-01-01/${
+      offsets.filter((o) => new Date(new Date("2027-01-01T10:00:00+05:30").getTime() - o.offset_seconds * 1000) > new Date()).length + 1
+    }`,
   );
 });
 

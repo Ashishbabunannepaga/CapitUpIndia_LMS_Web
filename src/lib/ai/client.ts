@@ -6,8 +6,8 @@ import type { AiFeature, Profile } from "@/lib/database.types";
 import { aiCallsThisHour, logAiUsage } from "@/server/data/ai";
 import type { DataContext } from "@/server/data/context";
 
-import { MODEL_TIMEOUT_MS, type ModelChoice } from "./models";
-import { callOpenAi, openAiKey, ProviderFatalError } from "./openai";
+import { MODEL_TIMEOUT_MS, TRANSCRIBE_MODEL, type ModelChoice } from "./models";
+import { callOpenAi, callOpenAiTranscribe, openAiKey, ProviderFatalError } from "./openai";
 
 // The only door to the AI provider. Features (intake, card OCR, follow-ups,
 // import mapping) call generate() and never see which provider answers.
@@ -17,7 +17,11 @@ import { callOpenAi, openAiKey, ProviderFatalError } from "./openai";
 // sent, so it never slows the user down.
 
 export class AiUnavailableError extends Error {
-  constructor(message = "AI is not available right now.") {
+  constructor(
+    message = "AI is not available right now.",
+    /** config: no key; account: key refused or no credit; busy: rate limited; failed: no model could use the input. */
+    readonly reason: "config" | "account" | "busy" | "failed" = "failed",
+  ) {
     super(message);
     this.name = "AiUnavailableError";
   }
@@ -69,8 +73,10 @@ type GenerateOptions<T> = {
   system?: string;
   /** The user's material: notes, sheet rows, lead context. */
   text: string;
-  /** An image to read (visiting cards). */
+  /** An image to read (visiting cards, policy photos). */
   image?: { mime: string; base64: string };
+  /** A PDF to read (policy documents). */
+  file?: { name: string; mime: string; base64: string };
   /** JSON Schema for strict structured output; omit for plain text. */
   jsonSchema?: { name: string; schema: unknown };
   maxOutputTokens: number;
@@ -86,7 +92,7 @@ type GenerateOptions<T> = {
  */
 export async function generate<T>(opts: GenerateOptions<T>): Promise<{ value: T; model: string }> {
   const apiKey = openAiKey();
-  if (!apiKey) throw new AiUnavailableError("AI is not configured on this server (OPENAI_API_KEY is missing).");
+  if (!apiKey) throw new AiUnavailableError("AI is not configured on this server (OPENAI_API_KEY is missing).", "config");
   await enforceRateLimit(opts.ctx, opts.user, opts.rateLimitCalls ?? 1);
 
   let lastError: unknown;
@@ -97,6 +103,7 @@ export async function generate<T>(opts: GenerateOptions<T>): Promise<{ value: T;
         system: opts.system,
         text: opts.text,
         image: opts.image,
+        file: opts.file,
         jsonSchema: opts.jsonSchema,
         maxOutputTokens: opts.maxOutputTokens,
         timeoutMs: MODEL_TIMEOUT_MS,
@@ -112,14 +119,16 @@ export async function generate<T>(opts: GenerateOptions<T>): Promise<{ value: T;
       if (error instanceof ProviderFatalError) break;
     }
   }
+  const busy = !(lastError instanceof ProviderFatalError) && lastError instanceof Error && /\b429\b|rate/i.test(lastError.message);
   throw new AiUnavailableError(
     lastError instanceof ProviderFatalError
       ? lastError.kind === "quota"
         ? "The OpenAI account is out of credit. An admin needs to add credit on platform.openai.com."
         : "The OpenAI key was refused. An admin needs to check the OPENAI_API_KEY secret."
-      : lastError instanceof Error && /\b429\b|rate/i.test(lastError.message)
+      : busy
         ? "The AI service is busy right now. Try again shortly."
         : "The AI service could not process this request.",
+    lastError instanceof ProviderFatalError ? "account" : busy ? "busy" : "failed",
   );
 }
 
@@ -139,4 +148,47 @@ export function parseJsonObject(text: string): Record<string, unknown> {
     }
   }
   throw lastError;
+}
+
+/**
+ * Transcribes a recorded voice note. Usage is logged per second of audio
+ * (the model is billed by the minute; its pricing row is per million seconds).
+ * Throws AiUnavailableError when AI is off or the call fails.
+ */
+export async function transcribe(opts: {
+  ctx: DataContext;
+  user: Caller;
+  feature: AiFeature;
+  audio: Uint8Array;
+  mime: string;
+  ext: string;
+  durationMs: number;
+  prompt?: string;
+}): Promise<{ text: string; model: string }> {
+  const apiKey = openAiKey();
+  if (!apiKey) throw new AiUnavailableError("AI is not configured on this server (OPENAI_API_KEY is missing).");
+  await enforceRateLimit(opts.ctx, opts.user, 1);
+  try {
+    const text = await callOpenAiTranscribe(apiKey, {
+      model: TRANSCRIBE_MODEL,
+      audio: opts.audio,
+      mime: opts.mime,
+      ext: opts.ext,
+      prompt: opts.prompt,
+      timeoutMs: MODEL_TIMEOUT_MS,
+    });
+    // At least one second, rounded up, like the provider's own billing.
+    const seconds = Math.max(1, Math.ceil(opts.durationMs / 1000));
+    await logLater(() => logUsage(opts.ctx, opts.user, opts.feature, TRANSCRIBE_MODEL, seconds, 0));
+    return { text, model: TRANSCRIBE_MODEL };
+  } catch (error) {
+    console.warn(`AI transcription failed for ${opts.feature}`, error instanceof Error ? error.message : error);
+    throw new AiUnavailableError(
+      error instanceof ProviderFatalError
+        ? error.kind === "quota"
+          ? "The OpenAI account is out of credit. An admin needs to add credit on platform.openai.com."
+          : "The OpenAI key was refused. An admin needs to check the OPENAI_API_KEY secret."
+        : "The voice note couldn't be transcribed.",
+    );
+  }
 }

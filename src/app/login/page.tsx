@@ -4,6 +4,7 @@ import { BellRing, CopyCheck, ScanText, TrendingUp } from "lucide-react";
 
 import { BrandLockup, BrandMark } from "@/components/brand/brand";
 import { getCurrentProfile } from "@/lib/auth";
+import { LEGAL_ENTITY_NAME } from "@/lib/legal-entity";
 import { LoginForm } from "./login-form";
 
 export const metadata: Metadata = { title: "Sign in" };
@@ -13,7 +14,7 @@ const ERRORS: Record<string, string> = {
 };
 
 const POINTS = [
-  { icon: BellRing, title: "Never miss a renewal", text: "T-30 to T-5 minute reminders, sent by the server" },
+  { icon: BellRing, title: "Never miss a renewal", text: "Reminders from T-30 days to the day before expiry, sent by the server" },
   { icon: CopyCheck, title: "One owner per account", text: "Duplicate companies are caught before outreach" },
   { icon: ScanText, title: "Intake from notes and cards", text: "Notes, speech and visiting cards become leads" },
   { icon: TrendingUp, title: "Live pipeline", text: "Quotes, wins and renewals for the whole team" },
@@ -81,6 +82,9 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
           </div>
           <p className="mt-6 text-center text-xs text-muted-foreground">
             No public sign-up. Ask your admin if you need an account.
+          </p>
+          <p className="mt-10 text-center text-[11px] leading-relaxed text-muted-foreground/80">
+            © {new Date().getFullYear()} {LEGAL_ENTITY_NAME}
           </p>
         </div>
       </section>

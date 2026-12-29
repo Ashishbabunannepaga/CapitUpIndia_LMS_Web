@@ -1,12 +1,11 @@
 "use client";
 
 import { useActionState } from "react";
-import { Loader2 } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { signIn, type LoginState } from "./actions";
+import { ProgressButton } from "@/components/motion/progress-button";
 
 export function LoginForm({ next, initialError }: { next?: string; initialError?: string }) {
   const [state, formAction, pending] = useActionState<LoginState, FormData>(signIn, {
@@ -45,10 +44,9 @@ export function LoginForm({ next, initialError }: { next?: string; initialError?
           {state.error}
         </p>
       ) : null}
-      <Button type="submit" size="lg" disabled={pending} className="w-full">
-        {pending ? <Loader2 className="animate-spin" /> : null}
+      <ProgressButton type="submit" size="lg" pending={pending} className="w-full">
         Sign in
-      </Button>
+      </ProgressButton>
     </form>
   );
 }

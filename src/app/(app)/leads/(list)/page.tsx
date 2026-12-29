@@ -3,14 +3,18 @@ import Link from "next/link";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 
 import { PageHeader } from "@/components/app-shell/page-header";
+import { RememberFilters } from "@/components/app-shell/remember-filters";
 import { LeadFiltersBar } from "@/components/leads/lead-filters-bar";
+import { LeadSelectionProvider } from "@/components/leads/bulk-actions";
+import { RollForwardBanner } from "@/components/leads/lead-closing";
 import { EmptyLeads, LeadCards, LeadsTable } from "@/components/leads/lead-views";
 import { LeadsKanban } from "@/components/leads/leads-kanban";
+import { StatusReportForm } from "@/components/reports/status-report-form";
 import { Button } from "@/components/ui/button";
 import { isAdmin, requireProfile } from "@/lib/auth";
 import { formatCount } from "@/lib/analytics";
 import { leadsHref, parseLeadFilters } from "@/lib/lead-filters";
-import { countLeadsByStatus, getTeam, KANBAN_COLUMN_LIMIT, LEAD_PAGE_SIZE, listLeads } from "@/lib/leads";
+import { countClosedLeadsToRoll, countLeadsByStatus, getTeam, KANBAN_COLUMN_LIMIT, LEAD_PAGE_SIZE, listLeads } from "@/lib/leads";
 
 export const metadata: Metadata = { title: "Leads" };
 
@@ -23,10 +27,11 @@ export default async function LeadsPage({ searchParams }: PageProps<"/leads">) {
 
   // Status counts come from one GROUP BY: the total for the pager, and board
   // column totals when a column holds more cards than it shows.
-  const [{ leads, truncated }, team, statusCounts] = await Promise.all([
+  const [{ leads, truncated }, team, statusCounts, toRoll] = await Promise.all([
     listLeads(effective),
     getTeam(),
     countLeadsByStatus(effective),
+    admin ? countClosedLeadsToRoll() : 0,
   ]);
   const kanban = filters.view === "kanban";
   const columnTotals = kanban && truncated ? statusCounts : null;
@@ -35,7 +40,20 @@ export default async function LeadsPage({ searchParams }: PageProps<"/leads">) {
   const lastShown = firstShown + leads.length - 1;
   const agents = team.filter((member) => member.is_active);
   const filtered = Boolean(
-    effective.q || effective.status || effective.product || effective.type || effective.agent || effective.renewal || effective.duplicates,
+    effective.q ||
+      effective.status ||
+      effective.product ||
+      effective.type ||
+      effective.business ||
+      effective.agent ||
+      effective.renewal ||
+      effective.duplicates ||
+      effective.stale ||
+      effective.tag ||
+      effective.group ||
+      effective.outcome ||
+      effective.startFrom ||
+      effective.startTo,
   );
 
   return (
@@ -52,12 +70,16 @@ export default async function LeadsPage({ searchParams }: PageProps<"/leads">) {
           <Button asChild>
             <Link href="/leads/new">
               <Plus />
-              New lead
+              Add lead
             </Link>
           </Button>
         }
       />
-      <LeadFiltersBar filters={filters} agents={agents} showAgentFilter={admin} />
+      <RememberFilters screen="leads" />
+      {toRoll > 0 ? <RollForwardBanner count={toRoll} /> : null}
+      <LeadFiltersBar filters={filters} agents={agents} showAgentFilter={admin} canExport={admin}>
+        <StatusReportForm agents={admin ? agents : undefined} business={filters.business} />
+      </LeadFiltersBar>
 
       <p className="mb-3 text-xs text-muted-foreground">
         {matching === 1 ? "1 lead" : `${formatCount(matching)} leads`}
@@ -71,8 +93,12 @@ export default async function LeadsPage({ searchParams }: PageProps<"/leads">) {
         <LeadsKanban leads={leads} totals={columnTotals} showAgent={admin} />
       ) : filters.view === "cards" ? (
         <LeadCards leads={leads} showAgent={admin} />
+      ) : admin ? (
+        <LeadSelectionProvider ids={leads.map((lead) => lead.id)} agents={agents.map(({ id, full_name }) => ({ id, full_name }))}>
+          <LeadsTable leads={leads} showAgent selectable agents={agents.map(({ id, full_name }) => ({ id, full_name }))} />
+        </LeadSelectionProvider>
       ) : (
-        <LeadsTable leads={leads} showAgent={admin} />
+        <LeadsTable leads={leads} showAgent={false} />
       )}
 
       {!kanban && (filters.page > 1 || truncated) ? (

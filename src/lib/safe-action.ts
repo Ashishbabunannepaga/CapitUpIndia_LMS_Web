@@ -88,3 +88,35 @@ export function reportClientError(error: unknown, where: string): void {
     // Reporting must never cause a second error.
   }
 }
+
+// One automatic retry per tab per minute for a page the server failed to
+// render. Such a failure is often a one-off on the Worker (for example
+// "This promise was created by a request that has since ended" when an
+// earlier request was cut off), and asking again renders fresh. The server
+// has already recorded the error for System health either way.
+const RETRY_KEY = "lms:auto-retry-at";
+
+/** True for an error the server sent while rendering (it carries a digest). */
+export function isServerRenderError(error: unknown): boolean {
+  return Boolean(error && typeof error === "object" && "digest" in error && error.digest);
+}
+
+/** True while this tab may still retry on its own (once a minute). */
+export function canAutoRetry(now = Date.now()): boolean {
+  try {
+    return now - Number(sessionStorage.getItem(RETRY_KEY) ?? 0) >= 60_000;
+  } catch {
+    return false;
+  }
+}
+
+/** Uses up this tab's automatic retry for the next minute; false if already used. */
+export function claimAutoRetry(now = Date.now()): boolean {
+  if (!canAutoRetry(now)) return false;
+  try {
+    sessionStorage.setItem(RETRY_KEY, String(now));
+    return true;
+  } catch {
+    return false;
+  }
+}

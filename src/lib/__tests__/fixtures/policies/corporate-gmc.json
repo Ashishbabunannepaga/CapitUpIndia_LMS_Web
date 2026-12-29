@@ -1,0 +1,21 @@
+{
+  "insured_name": "M/S. RENEE SYSTEMS INDIA PVT LTD",
+  "business_type": "Corporate",
+  "insurer": "Example General Insurance Co. Ltd.",
+  "policy_number": "EGI/GMC/2026/004512",
+  "policy_product": "Health",
+  "cover_type": "gmc",
+  "plan_name": "Group Mediclaim Policy",
+  "policy_start_date": "2026-04-01",
+  "policy_end_date": "2027-03-31",
+  "premium": "₹ 4,52,300/-",
+  "sum_insured": "3,00,00,000",
+  "lives_covered": "118",
+  "intermediary": "CapitUp India Insurance Brokers Pvt Ltd",
+  "contact_name": "Rajesh Kumar",
+  "contact_designation": "HR Manager",
+  "contact_phone": "+91 98450 12345 / 080-41234567",
+  "contact_email": "Rajesh.Kumar@reneesystems.test",
+  "address": "4th Floor, Example Tech Park, Whitefield, Bengaluru 560066",
+  "other_details": "Family definition: employee, spouse, 2 children\nMaternity cover: Rs 50,000"
+}

@@ -2,10 +2,11 @@ import { expect, test, type APIRequestContext } from "@playwright/test";
 
 import { uploadCard } from "@/server/data/cards";
 import { createLead } from "@/server/data/leads";
-import { setActive } from "@/server/data/users";
+import { deactivateUser, setActive } from "@/server/data/users";
 
 import {
   actor,
+  adminTotpCode,
   BASE_URL,
   clientAddress,
   execute,
@@ -39,13 +40,24 @@ async function signInApi(request: APIRequestContext, email: string, password: st
 
 /** A session cookie for a user, as a browser would hold it. */
 async function sessionCookie(request: APIRequestContext, user: UserKey): Promise<string> {
-  const response = await signInApi(request, USERS[user].email, PASSWORD);
+  const ip = clientAddress();
+  const response = await signInApi(request, USERS[user].email, PASSWORD, ip);
   expect(response.status()).toBe(200);
-  return response
-    .headersArray()
-    .filter((h) => h.name.toLowerCase() === "set-cookie")
-    .map((h) => h.value.split(";")[0])
-    .join("; ");
+  const cookies = (r: typeof response) =>
+    r
+      .headersArray()
+      .filter((h) => h.name.toLowerCase() === "set-cookie")
+      .map((h) => h.value.split(";")[0])
+      .join("; ");
+  if (!(await response.json()).twoFactorRedirect) return cookies(response);
+  // Admins: the second step, with the authenticator code (audit R11).
+  const verified = await request.post("/api/auth/two-factor/verify-totp", {
+    headers: { origin: BASE_URL, "cf-connecting-ip": ip, cookie: cookies(response) },
+    data: { code: await adminTotpCode() },
+    maxRedirects: 0,
+  });
+  expect(verified.status()).toBe(200);
+  return cookies(verified);
 }
 
 test.beforeAll(async () => {
@@ -107,10 +119,34 @@ test("signed-out and forged sessions see nothing", async ({ request }) => {
 test("an agent cannot open another agent's lead or visiting card", async ({ request }) => {
   const cookie = await sessionCookie(request, "amit");
   const page = await request.get(`/leads/${nehaLead}`, { headers: { cookie } });
-  expect(page.status()).toBe(404);
-  expect(await page.text()).not.toContain("Neha's secret notes");
+  // The lead page has an instant loading screen (loading.tsx), so its HTTP
+  // status is sent before the access check runs: the answer is the streamed
+  // not-found page, with nothing of the lead in it.
+  expect([200, 404]).toContain(page.status());
+  const html = await page.text();
+  expect(html).toContain("NEXT_HTTP_ERROR_FALLBACK;404");
+  expect(html).not.toContain("Neha's secret notes");
+  expect(html).not.toContain("API Neha Co");
   const card = await request.get(`/leads/${nehaLead}/card`, { headers: { cookie } });
   expect(card.status()).toBe(404);
+});
+
+test("only admins download the monthly report or see the team's activity", async ({ request }) => {
+  const anonymous = await request.get("/admin/activity/report?month=2026-11", { maxRedirects: 0 });
+  expect([307, 401]).toContain(anonymous.status());
+
+  const agent = await sessionCookie(request, "amit");
+  expect((await request.get("/admin/activity/report?month=2026-11", { headers: { cookie: agent } })).status()).toBe(403);
+  const page = await request.get("/admin/activity?tab=log", { headers: { cookie: agent }, maxRedirects: 0 });
+  expect(await page.text()).not.toContain("API Neha Co");
+
+  const admin = await sessionCookie(request, "admin");
+  expect((await request.get("/admin/activity/report?month=2026-13", { headers: { cookie: admin } })).status()).toBe(400);
+  const report = await request.get("/admin/activity/report?month=2026-11", { headers: { cookie: admin } });
+  expect(report.status()).toBe(200);
+  expect(report.headers()["content-type"]).toContain("spreadsheetml");
+  expect(report.headers()["content-disposition"]).toContain("capitup-lms-report-2026-11.xlsx");
+  expect([...(await report.body()).subarray(0, 2)]).toEqual([0x50, 0x4b]); // a zip, as .xlsx files are
 });
 
 test("the owner gets the card as an image that cannot run as a page", async ({ request }) => {
@@ -126,7 +162,7 @@ test("a deactivated agent's still-open session is shut out", async ({ request })
   const cookie = await sessionCookie(request, "amit");
   const admin = await actor(db, "admin");
   const amit = await actor(db, "amit");
-  await retrying(() => setActive(db.ctx, admin, amit.id, false));
+  await retrying(() => deactivateUser(db.ctx, admin, amit.id, "skip"));
   try {
     const response = await request.get("/my-day", { headers: { cookie }, maxRedirects: 0 });
     expect([303, 307, 308]).toContain(response.status());

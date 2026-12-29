@@ -6,7 +6,7 @@ import { DEFAULT_MODEL_PRICING } from "@/lib/ai/models";
 import { businessDateOf } from "@/lib/dates";
 
 import { aiModelPricing, aiUsageLogs, appSettings, AI_FEATURES } from "../db/schema";
-import { assertAdmin, isAdmin, type Actor } from "./actor";
+import { assertTech, isAdmin, type Actor } from "./actor";
 import { auditInsert } from "./audit";
 import type { DataContext } from "./context";
 import { InvalidInputError } from "./errors";
@@ -90,7 +90,7 @@ export async function updateModelPricing(
   actor: Actor,
   input: { model_name: string; input_usd_per_million: number; output_usd_per_million: number },
 ): Promise<void> {
-  assertAdmin(actor);
+  assertTech(actor);
   const before = await ctx.db.query.aiModelPricing.findFirst({ where: eq(aiModelPricing.model_name, input.model_name) });
   if (!before) throw new InvalidInputError("Could not save that price.");
   const after = {
@@ -115,7 +115,7 @@ const SETTINGS = {
 } as const;
 
 export async function updateSetting(ctx: DataContext, actor: Actor, key: keyof typeof SETTINGS, value: unknown): Promise<void> {
-  assertAdmin(actor);
+  assertTech(actor);
   if (!Object.hasOwn(SETTINGS, key) || !SETTINGS[key](value)) throw new InvalidInputError("That value is not allowed.");
   const before = await ctx.db.query.appSettings.findFirst({ where: eq(appSettings.key, key) });
   await ctx.db.batch([

@@ -5,8 +5,12 @@ import { publicUrl, workersDevRedirect } from "@/lib/app-url";
 import { proxiedClientIp } from "@/lib/client-ip";
 
 // /api/auth is the sign-in API (src/server/auth.ts) and /setup the first-run
-// page (src/server/data/setup.ts); both do their own checks.
-const PUBLIC_PATHS = ["/login", "/auth", "/api/auth", "/setup"];
+// page (src/server/data/setup.ts); both do their own checks. /api/health is
+// the uptime check (src/app/api/health/route.ts) and shows no data. The web
+// app manifest and the push service worker (public/sw.js) hold no data.
+// /api/whatsapp is Meta's webhook; it accepts only requests Meta signed.
+// /api/working-calendar shares only the office days, hours and holidays.
+const PUBLIC_PATHS = ["/login", "/auth", "/api/auth", "/setup", "/api/health", "/api/whatsapp", "/api/working-calendar", "/manifest.webmanifest", "/sw.js"];
 
 /**
  * Sends visitors without a session cookie to /login. This is a convenience
@@ -35,7 +39,10 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    // Everything except Next.js internals and static files.
-    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
+    // Everything except Next.js internals, static files and the two policy
+    // uploads (closing a lead, Add lead > Policy document). The proxy buffers
+    // request bodies (10 MB by default) and would cut a large policy file
+    // short; those routes check the session themselves.
+    "/((?!_next/static|_next/image|favicon.ico|leads/[0-9]+/policy/upload$|intake/policy$|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
   ],
 };

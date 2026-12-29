@@ -47,7 +47,7 @@ the gap report, not the rest of the visitor's chat.
 Creates an ordinary LMS lead (`leads.office_lead_id` links it to the call
 request, one lead per request): client and POC = the person, Retail, product
 from the policy type, Renewal with the policy's end date when the report gave
-one (so the usual T-30 ... T-5 minute reminders are created), and a note with
+one (so the usual T-30 day to expiry-eve reminders are created), and a note with
 what they asked, best time, gap summary and marketing choice. The usual
 duplicate check runs. The office request gets a note
 `[LMS] Handed to <agent> as LMS lead #<id> by <admin>, <date>`.

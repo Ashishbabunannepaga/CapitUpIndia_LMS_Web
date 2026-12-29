@@ -3,13 +3,13 @@ import type { Metadata } from "next";
 import { PageHeader } from "@/components/app-shell/page-header";
 import { ImportWorkspace } from "@/components/import/import-workspace";
 import { isAiConfigured } from "@/lib/ai/client";
-import { requireAdmin } from "@/lib/auth";
+import { requireTech } from "@/lib/auth";
 import { getTeam } from "@/lib/leads";
 
 export const metadata: Metadata = { title: "Bulk Import" };
 
 export default async function ImportPage() {
-  await requireAdmin();
+  await requireTech();
   const agents = (await getTeam())
     .filter((member) => member.is_active && member.role === "AGENT")
     .map(({ id, full_name }) => ({ id, full_name }));

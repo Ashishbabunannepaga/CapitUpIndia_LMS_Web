@@ -423,6 +423,22 @@ describe("office portal client", () => {
     expect(calls).toHaveLength(3);
   });
 
+  it("does not make a page load wait on another request's unfinished fetch", async () => {
+    // On Workers, a fetch started by a request that was then cancelled never
+    // settles, and joining it fails with "This promise was created by a
+    // request that has since ended". Model that with a fetch that hangs.
+    const working = vi.mocked(fetch).getMockImplementation()!;
+    let hung = 0;
+    vi.mocked(fetch).mockImplementation((url, init) => {
+      if (hung++ === 0) return new Promise<Response>(() => {});
+      return working(url as string, init);
+    });
+    const cancelled = readOffice();
+    const next = await Promise.race([readOffice(), new Promise((r) => setTimeout(() => r("joined the hung fetch"), 200))]);
+    expect(next).toMatchObject({ status: "ok" });
+    void cancelled;
+  });
+
   it("signs in again when the office session has expired", async () => {
     await readOffice();
     sessionValid = false;

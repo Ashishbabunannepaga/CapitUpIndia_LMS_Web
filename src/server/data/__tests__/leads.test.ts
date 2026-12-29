@@ -18,18 +18,20 @@ import {
   getLeadContactLog,
   getLeadEvents,
   getLeadNotes,
+  getLeadPage,
   logLeadContact,
   listLeads,
   markLeadNotesRead,
+  pickLeads,
   resolveDuplicate,
   setLeadStatus,
   unreadLeadNotes,
   updateLead,
 } from "../leads";
 import { findSimilarLeads, nameScore, similarity, trigrams } from "../duplicates";
-import { createTask, deleteTask, listEvents, setEventDone } from "../events";
+import { createTask, deleteTask, listEvents, setEventDone, updateTask } from "../events";
 import { deliverDueReminders, markNotificationsRead, recentNotifications } from "../notifications";
-import { setActive } from "../users";
+import { deactivateUser, setActive } from "../users";
 import { testWorld } from "./helpers";
 
 // Leads, notes, contacts, duplicates, renewal reminders and tasks on D1:
@@ -88,6 +90,26 @@ describe("who sees which lead", () => {
       ["Amit Agent", "whatsapp", true],
     ]);
     expect(await getLeadContactLog(w.ctx, w.amit, amitLead)).toHaveLength(2);
+  });
+
+  it("the lead screen's one-trip read follows the same access rules", async () => {
+    expect(await getLeadPage(w.ctx, w.amit, nehaLead)).toBeNull();
+    expect(await getLeadPage(w.ctx, w.admin, 999_999)).toBeNull();
+
+    await addLeadNote(w.ctx, w.neha, nehaLead, "Neha's own note");
+    const asAdmin = await getLeadPage(w.ctx, w.admin, nehaLead);
+    expect(asAdmin?.lead.notes).toBe("Neha's secret");
+    expect(asAdmin?.lead.agent_name).toBe("Neha Agent");
+    expect(asAdmin?.notes.map((n) => n.content)).toEqual(await getLeadNotes(w.ctx, w.admin, nehaLead).then((n) => n.map((x) => x.content)));
+    // A teammate's note is unread for the admin, never for its writer.
+    expect(asAdmin?.unreadNoteIds).toEqual(asAdmin?.notes.filter((n) => n.content === "Neha's own note").map((n) => n.id));
+    expect((await getLeadPage(w.ctx, w.neha, nehaLead))?.unreadNoteIds).toEqual([]);
+
+    const asAmit = await getLeadPage(w.ctx, w.amit, amitLead);
+    expect(asAmit?.lead.client_name).toBe("Amit Own Co");
+    expect(asAmit?.events).toEqual(await getLeadEvents(w.ctx, w.amit, amitLead));
+    expect(asAmit?.contacts).toEqual(await getLeadContactLog(w.ctx, w.amit, amitLead));
+    expect(asAmit?.team.map((m) => m.full_name)).toEqual(["Amit Agent", "Asha Admin", "Neha Agent"]);
   });
 
   it("a deleted lead looks the same as one you cannot see", async () => {
@@ -211,6 +233,36 @@ describe("lead fields", () => {
   });
 });
 
+describe("lead type and RM", () => {
+  it("stores Rollover beside New and Renewal, and filters by it", async () => {
+    const id = await createLead(w.ctx, w.amit, { client_name: "Rollover Co", type: "Rollover", renewal_date: "2027-03-01" });
+    expect((await getLead(w.ctx, w.amit, id))?.type).toBe("Rollover");
+    // A rollover gets the same renewal countdown as a renewal.
+    expect((await getLeadEvents(w.ctx, w.amit, id)).filter((e) => e.is_system_generated).length).toBeGreaterThan(0);
+    const rows = await listLeads(w.ctx, w.amit, filters({ type: "Rollover" }));
+    expect(rows.leads.map((l) => l.id)).toEqual([id]);
+    await updateLead(w.ctx, w.amit, id, { type: "Renewal" });
+    expect((await getLead(w.ctx, w.amit, id))?.type).toBe("Renewal");
+    await expect(createLead(w.ctx, w.amit, { client_name: "Odd Type", type: "Transfer" as never })).rejects.toThrow(/constraint/i);
+  });
+
+  it("a New lead can be saved without a renewal date", async () => {
+    const id = await createLead(w.ctx, w.amit, { client_name: "Fresh Prospect Co", type: "New" });
+    expect(await getLead(w.ctx, w.amit, id)).toMatchObject({ type: "New", renewal_date: null });
+  });
+
+  it("keeps the RM on the lead, trimmed, and refuses one over 200 characters", async () => {
+    const id = await createLead(w.ctx, w.amit, { client_name: "RM Co", relationship_manager: "  Ravi Kumar, HDFC Ergo, 9848012345 " });
+    expect((await getLead(w.ctx, w.amit, id))?.relationship_manager).toBe("Ravi Kumar, HDFC Ergo, 9848012345");
+    await updateLead(w.ctx, w.amit, id, { relationship_manager: "Sita (ICICI Lombard)" });
+    expect((await getLead(w.ctx, w.amit, id))?.relationship_manager).toBe("Sita (ICICI Lombard)");
+    await expect(createLead(w.ctx, w.amit, { client_name: "Long RM", relationship_manager: "x".repeat(201) })).rejects.toThrow(/constraint/i);
+    // Another agent cannot set the RM on Amit's lead.
+    await expect(updateLead(w.ctx, w.neha, id, { relationship_manager: "Someone else" })).rejects.toBeInstanceOf(InvalidInputError);
+    expect((await getLead(w.ctx, w.amit, id))?.relationship_manager).toBe("Sita (ICICI Lombard)");
+  });
+});
+
 describe("search and filters", () => {
   beforeAll(async () => {
     await createLead(w.ctx, w.amit, { client_name: "Search Kaveri Textiles", poc_contact_number: "+91 98450-12345", status: "Quoted" });
@@ -231,6 +283,17 @@ describe("search and filters", () => {
     expect(names).toEqual([]);
     const all = (await listLeads(w.ctx, w.amit, filters({ q: "%" }))).leads.map((l) => l.client_name);
     expect(all).not.toContain("Neha Own Co");
+  });
+
+  it("filters corporate and retail separately from closed outcomes, within the caller's scope", async () => {
+    await createLead(w.ctx, w.amit, { client_name: "Biz Retail Home", business_type: "Retail", policy_product: "Motor" });
+    await createLead(w.ctx, w.neha, { client_name: "Biz Retail Neha", business_type: "Retail", policy_product: "Motor" });
+    await createLead(w.ctx, w.amit, { client_name: "Biz Corporate Works", business_type: "Corporate" });
+    const names = async (patch: Record<string, string>) =>
+      (await listLeads(w.ctx, w.amit, filters({ q: "Biz", ...patch }))).leads.map((l) => l.client_name).sort();
+    expect(await names({ business: "Retail" })).toEqual(["Biz Retail Home"]);
+    expect(await names({ business: "Corporate" })).toEqual(["Biz Corporate Works"]);
+    expect(await names({ business: "Retail", outcome: "closed" })).toEqual([]);
   });
 
   it("counts by status within the caller's scope", async () => {
@@ -271,7 +334,7 @@ describe("duplicates", () => {
     const similar = await findSimilarLeads(w.ctx, w.neha, "Renee Systems India Pvt Ltd");
     expect(similar[0]).toMatchObject({ client_name: "Renee Systems", assigned_agent_name: "Amit Agent" });
     expect(Object.keys(similar[0]).sort()).toEqual(
-      ["assigned_agent_id", "assigned_agent_name", "client_name", "is_exact", "lead_id", "similarity"].sort(),
+      ["assigned_agent_id", "assigned_agent_name", "client_name", "is_exact", "lead_id", "matched_on", "policy_product", "similarity"].sort(),
     );
     expect(await findSimilarLeads(w.ctx, w.neha, "Zephyr Logistics")).toEqual([]);
     expect(await findSimilarLeads(w.ctx, w.neha, "   ")).toEqual([]);
@@ -307,18 +370,26 @@ describe("duplicates", () => {
 });
 
 describe("renewal milestones", () => {
-  it("a renewal date creates the due event at 10:00 IST and nine reminders", async () => {
+  it("a renewal date creates the due event at 10:00 IST and five reminders, none at night or after the policy ends", async () => {
     const id = await createLead(w.ctx, w.amit, { client_name: "Renewal Co", renewal_date: "2030-03-15", policy_product: "Fire or Property" });
     const rows = await sqlRows<{ milestone: string; event_timestamp: string; is_background_reminder: number; title: string; assigned_agent_id: string }>(
       "select milestone, event_timestamp, is_background_reminder, title, assigned_agent_id from events where lead_id = ? and is_system_generated = 1 order by event_timestamp",
       id,
     );
-    expect(rows).toHaveLength(10);
+    expect(rows).toHaveLength(6);
     const due = rows.find((r) => r.milestone === "DUE")!;
     expect(due.event_timestamp).toBe("2030-03-15T04:30:00.000Z");
     expect(due.is_background_reminder).toBe(0);
     expect(due.title).toBe("Renewal due: Renewal Co (Fire or Property)");
-    expect(rows.find((r) => r.milestone === "T-5 Minutes")!.event_timestamp).toBe("2030-03-15T04:25:00.000Z");
+    // The last reminder: 10:00 IST the day before, when the old policy ends that midnight.
+    const eve = rows.find((r) => r.milestone === "T-24 Hours")!;
+    expect(eve.event_timestamp).toBe("2030-03-14T04:30:00.000Z");
+    expect(eve.title).toBe("Policy expires tonight: Renewal Co (Fire or Property)");
+    // Every reminder is in working hours (IST), never around midnight.
+    for (const r of rows.filter((x) => x.is_background_reminder)) {
+      const ist = new Date(Date.parse(r.event_timestamp) + 330 * 60_000).toISOString().slice(11, 16);
+      expect(ist >= "08:00" && ist < "21:00").toBe(true);
+    }
     expect(rows.every((r) => r.assigned_agent_id === w.amit.id)).toBe(true);
     // The calendar only shows the due event.
     const visible = await getLeadEvents(w.ctx, w.amit, id);
@@ -349,7 +420,7 @@ describe("renewal milestones", () => {
     );
     expect(new Set(rows.map((r) => r.assigned_agent_id))).toEqual(new Set([w.neha.id]));
     expect(rows.find((r) => r.milestone === "DUE")!.title).toBe("Renewal due: Handover Two (Motor)");
-    expect(rows.find((r) => r.milestone === "T-1 Hour")!.title).toBe("T-1 Hour renewal reminder: Handover Two (Motor)");
+    expect(rows.find((r) => r.milestone === "T-3 Days")!.title).toBe("T-3 Days renewal reminder: Handover Two (Motor)");
     // The previous owner no longer sees them.
     expect(await listEvents(w.ctx, w.amit, { from: "2030-04-01T00:00:00Z", to: "2030-06-01T00:00:00Z" })).toEqual([]);
   });
@@ -357,7 +428,7 @@ describe("renewal milestones", () => {
   it("a maximum-length client name still gets every reminder, titles cut to 300", async () => {
     const id = await createLead(w.ctx, w.amit, { client_name: "N".repeat(300), renewal_date: "2030-07-01" });
     const rows = await sqlRows<{ title: string }>("select title from events where lead_id = ?", id);
-    expect(rows).toHaveLength(10);
+    expect(rows).toHaveLength(6);
     expect(rows.every((r) => r.title.length <= 300)).toBe(true);
   });
 });
@@ -448,10 +519,116 @@ describe("tasks", () => {
     await setEventDone(w.ctx, w.neha, due.id, true);
     await expect(deleteTask(w.ctx, w.neha, due.id)).rejects.toBeInstanceOf(AccessDeniedError);
   });
+  it("meetings carry their details and an optional lead the planner can see", async () => {
+    const at = "2030-02-01T05:30:00.000Z";
+    const own = await createLead(w.ctx, w.amit, { client_name: "Meeting Owner Co" });
+    const other = await createLead(w.ctx, w.neha, { client_name: "Not Amit's Co" });
+    const meeting = await createTask(w.ctx, w.amit, {
+      title: "Meet XYZ",
+      event_timestamp: at,
+      kind: "meeting",
+      notes: " Scheduled a meet with XYZ about the GMC quote ",
+      lead_id: own,
+    });
+    expect(meeting).toMatchObject({ kind: "meeting", notes: "Scheduled a meet with XYZ about the GMC quote", lead_id: own });
+    expect((await createTask(w.ctx, w.amit, { title: "Plain", event_timestamp: at })).kind).toBe("task");
+    await expect(createTask(w.ctx, w.amit, { title: "Sneaky", event_timestamp: at, lead_id: other })).rejects.toBeInstanceOf(InvalidInputError);
+    await expect(
+      createTask(w.ctx, w.amit, { title: "Odd", event_timestamp: at, kind: "party" as never }),
+    ).rejects.toThrow("Pick task or meeting.");
+  });
+
+  it("can be edited by their owner (and admins); milestones and other agents' tasks cannot", async () => {
+    const at = "2030-03-01T05:30:00.000Z";
+    const lead = await createLead(w.ctx, w.amit, { client_name: "Edit Task Co" });
+    const task = await createTask(w.ctx, w.amit, { title: "Call", event_timestamp: at });
+
+    const edited = await updateTask(w.ctx, w.amit, task.id, {
+      title: "Meet the HR head",
+      event_timestamp: "2030-03-02T09:00:00.000Z",
+      notes: "Bring the renewal quote",
+      lead_id: lead,
+      kind: "meeting",
+    });
+    expect(edited).toMatchObject({
+      title: "Meet the HR head",
+      event_timestamp: "2030-03-02T09:00:00.000Z",
+      notes: "Bring the renewal quote",
+      lead_id: lead,
+      kind: "meeting",
+      assigned_agent_id: w.amit.id,
+      created_by: w.amit.id,
+    });
+    // An edit is logged, but never as a completion.
+    const audit = await sqlRows<{ new_data: string }>("select new_data from audit_logs where table_name = 'events' and record_id = ?", String(task.id));
+    expect(audit).toHaveLength(1);
+    expect(JSON.parse(audit[0].new_data)).not.toHaveProperty("is_completed");
+
+    // Unlinking a lead.
+    expect((await updateTask(w.ctx, w.amit, task.id, { title: "Meet", event_timestamp: at, lead_id: null })).lead_id).toBeNull();
+    // Agents cannot touch others' tasks, hand their own to someone else, or link others' leads.
+    await expect(updateTask(w.ctx, w.neha, task.id, { title: "Mine now", event_timestamp: at })).rejects.toBeInstanceOf(InvalidInputError);
+    expect((await updateTask(w.ctx, w.amit, task.id, { title: "Meet", event_timestamp: at, assigned_agent_id: w.neha.id })).assigned_agent_id).toBe(
+      w.amit.id,
+    );
+    const nehaLead = await createLead(w.ctx, w.neha, { client_name: "Neha Edit Co" });
+    await expect(updateTask(w.ctx, w.amit, task.id, { title: "Meet", event_timestamp: at, lead_id: nehaLead })).rejects.toBeInstanceOf(
+      InvalidInputError,
+    );
+    await expect(updateTask(w.ctx, w.amit, task.id, { title: " ", event_timestamp: at })).rejects.toThrow("Describe the task.");
+
+    // Admins can move it to another active member, and keep its owner when they don't say.
+    expect((await updateTask(w.ctx, w.admin, task.id, { title: "Meet", event_timestamp: at })).assigned_agent_id).toBe(w.amit.id);
+    expect((await updateTask(w.ctx, w.admin, task.id, { title: "Meet", event_timestamp: at, assigned_agent_id: w.neha.id })).assigned_agent_id).toBe(
+      w.neha.id,
+    );
+
+    const renewal = await createLead(w.ctx, w.amit, { client_name: "Edit Milestone Co", renewal_date: "2030-09-09" });
+    const [due] = await sqlRows<{ id: number }>("select id from events where lead_id = ? and milestone = 'DUE'", renewal);
+    await expect(updateTask(w.ctx, w.amit, due.id, { title: "Moved", event_timestamp: at })).rejects.toBeInstanceOf(AccessDeniedError);
+    await expect(updateTask(w.ctx, w.admin, due.id, { title: "Moved", event_timestamp: at })).rejects.toBeInstanceOf(AccessDeniedError);
+  });
+
+  it("lead picker finds only leads the caller can see", async () => {
+    await createLead(w.ctx, w.amit, { client_name: "Picker Alpha Pvt Ltd" });
+    await createLead(w.ctx, w.neha, { client_name: "Picker Beta Pvt Ltd" });
+    expect((await pickLeads(w.ctx, w.amit, "picker")).map((l) => l.client_name)).toEqual(["Picker Alpha Pvt Ltd"]);
+    expect((await pickLeads(w.ctx, w.admin, "PICKER")).map((l) => l.client_name)).toEqual(["Picker Alpha Pvt Ltd", "Picker Beta Pvt Ltd"]);
+    expect(await pickLeads(w.ctx, w.amit, "  ")).toEqual([]);
+    expect(await pickLeads(w.ctx, w.amit, "100%_")).toEqual([]);
+  });
+
+  it("lead picker puts names starting with the typed letters first and says what each lead is", async () => {
+    await createLead(w.ctx, w.amit, { client_name: "Aaron Zest Traders", business_type: "Corporate" });
+    await createLead(w.ctx, w.amit, { client_name: "Zest Motors", business_type: "Retail", policy_product: "Motor" });
+    const found = await pickLeads(w.ctx, w.amit, "zest");
+    expect(found.map((l) => l.client_name)).toEqual(["Zest Motors", "Aaron Zest Traders"]);
+    expect([found[0].business_type, found[0].product, found[0].group_name]).toEqual(["Retail", "Motor", null]);
+  });
+});
+
+describe("policy product", () => {
+  it("starts as Not Specified and the agent can change it later", async () => {
+    const id = await createLead(w.ctx, w.amit, { client_name: "Unknown Product Co" });
+    expect((await getLead(w.ctx, w.amit, id))?.policy_product).toBe("Not Specified");
+    await updateLead(w.ctx, w.amit, id, { policy_product: "Motor" });
+    expect((await getLead(w.ctx, w.amit, id))?.policy_product).toBe("Motor");
+    await updateLead(w.ctx, w.amit, id, { policy_product: "Not Specified" });
+    expect((await getLead(w.ctx, w.amit, id))?.policy_product).toBe("Not Specified");
+    await expect(updateLead(w.ctx, w.neha, id, { policy_product: "Life" })).rejects.toBeInstanceOf(InvalidInputError);
+  });
+
+  it("Active Client is no longer a status", async () => {
+    const id = await createLead(w.ctx, w.amit, { client_name: "Status Check Co" });
+    await expect(setLeadStatus(w.ctx, w.amit, id, "Active Client")).rejects.toThrow("Unknown status.");
+    // Agents reach Closed Won only through the policy check; admins may set it directly.
+    await expect(setLeadStatus(w.ctx, w.amit, id, "Closed Won")).rejects.toThrow(/Upload the policy/);
+    await setLeadStatus(w.ctx, w.admin, id, "Closed Won");
+  });
 });
 
 describe("renewal reminders", () => {
-  it("notify the agent once for the latest due milestone; unassigned leads notify admins; closed leads stay quiet", async () => {
+  it("notify the agent once for the latest due milestone; unassigned leads notify admins; lost leads stay quiet, won (active) clients are still reminded", async () => {
     const soon = new Date(Date.now() + 2 * 86_400_000);
     const date = soon.toISOString().slice(0, 10);
     const assigned = await createLead(w.ctx, w.admin, {
@@ -460,29 +637,35 @@ describe("renewal reminders", () => {
       assigned_agent_id: w.amit.id,
       poc_name: "Sunil",
       poc_contact_number: "9845011111",
+      policy_product: "Health",
     });
     const unassigned = await createLead(w.ctx, w.admin, { client_name: "Orphan Co", renewal_date: date });
-    const closed = await createLead(w.ctx, w.admin, { client_name: "Closed Renewal Co", renewal_date: date, assigned_agent_id: w.amit.id, status: "Closed Won" });
+    const closed = await createLead(w.ctx, w.admin, { client_name: "Lost Renewal Co", renewal_date: date, assigned_agent_id: w.amit.id, status: "Closed Lost" });
+    const won = await createLead(w.ctx, w.admin, { client_name: "Won Renewal Co", renewal_date: date, assigned_agent_id: w.amit.id, status: "Closed Won" });
 
     // Pretend it is just after the renewal is due: everything is due.
     const later = new Date(Date.parse(`${date}T05:00:00Z`));
     await deliverDueReminders(w.ctx, later);
 
     const amitBell = await recentNotifications(w.ctx, w.amit);
-    const remind = amitBell.items.filter((n) => n.lead_id === assigned);
+    // Asha assigning the lead also told Amit; this test is about the renewal reminders.
+    const remind = amitBell.items.filter((n) => n.lead_id === assigned && n.kind === "renewal_reminder");
     expect(remind).toHaveLength(1);
-    expect(remind[0].title).toBe("T-5 Minutes: Remind Co renewal (Health)");
+    expect(remind[0].title).toBe("Policy expires tonight: Remind Co renewal (Health)");
+    expect(remind[0].body).toContain("The current policy ends at midnight tonight.");
     expect(remind[0].body).toContain("Contact: Sunil (9845011111)");
-    expect(amitBell.items.some((n) => n.lead_id === closed)).toBe(false);
+    expect(amitBell.items.some((n) => n.lead_id === closed && n.kind === "renewal_reminder")).toBe(false);
+    // An unknown product is left out of the title.
+    expect(amitBell.items.find((n) => n.lead_id === won && n.kind === "renewal_reminder")?.title).toBe("Policy expires tonight: Won Renewal Co renewal");
 
     const adminBell = await recentNotifications(w.ctx, w.admin);
-    const orphan = adminBell.items.filter((n) => n.lead_id === unassigned);
+    const orphan = adminBell.items.filter((n) => n.lead_id === unassigned && n.kind === "renewal_reminder");
     expect(orphan).toHaveLength(1);
     expect(orphan[0].body).toContain("This lead is unassigned.");
     expect((await recentNotifications(w.ctx, w.neha)).items.some((n) => n.lead_id === assigned)).toBe(false);
 
     // Everything due was marked sent, including the closed lead's; a second run sends nothing.
-    expect(await sqlRows("select id from events where is_background_reminder = 1 and reminder_sent_at is null and lead_id in (?, ?, ?)", assigned, unassigned, closed)).toEqual([]);
+    expect(await sqlRows("select id from events where is_background_reminder = 1 and reminder_sent_at is null and lead_id in (?, ?, ?, ?)", assigned, unassigned, closed, won)).toEqual([]);
     expect(await deliverDueReminders(w.ctx, later)).toBe(0);
   });
 
@@ -493,9 +676,11 @@ describe("renewal reminders", () => {
   });
 
   it("a deactivated agent's reminders go to the admins", async () => {
-    const date = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+    // Two days out, so the "Policy expires tonight" step (the day before)
+    // is still ahead and gets scheduled; a renewal tomorrow has none left.
+    const date = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
     const id = await createLead(w.ctx, w.admin, { client_name: "Away Co", renewal_date: date, assigned_agent_id: w.neha.id });
-    await setActive(w.ctx, w.admin, w.neha.id, false);
+    await deactivateUser(w.ctx, w.admin, w.neha.id, "skip");
     try {
       await deliverDueReminders(w.ctx, new Date(Date.parse(`${date}T05:00:00Z`)));
       expect((await recentNotifications(w.ctx, w.admin)).items.some((n) => n.lead_id === id)).toBe(true);

@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { actionFailureMessage, isStaleBuildError, safeAction } from "@/lib/safe-action";
+import { actionFailureMessage, canAutoRetry, claimAutoRetry, isServerRenderError, isStaleBuildError, safeAction } from "@/lib/safe-action";
 
 describe("safeAction", () => {
   it("passes the action's own result through", async () => {
@@ -40,5 +40,45 @@ describe("isStaleBuildError", () => {
   it("does not treat ordinary failures as a new deploy", () => {
     expect(isStaleBuildError(new Error("Failed to fetch"))).toBe(false);
     expect(isStaleBuildError("boom")).toBe(false);
+  });
+});
+
+describe("automatic retry of a page the server failed to render", () => {
+  const store = new Map<string, string>();
+  beforeEach(() => {
+    store.clear();
+    vi.stubGlobal("sessionStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("retries only errors the server sent (they carry a digest)", () => {
+    // The 17 Dec /my-day 500 reached the browser as a digest-only error.
+    expect(isServerRenderError(Object.assign(new Error("Minified React error #441"), { digest: "3685467713" }))).toBe(true);
+    expect(isServerRenderError(new TypeError("x is undefined"))).toBe(false);
+    expect(isServerRenderError(null)).toBe(false);
+  });
+
+  it("retries once a minute per tab, so a page that keeps failing shows the error", () => {
+    const t = 1_000_000;
+    expect(canAutoRetry(t)).toBe(true);
+    expect(claimAutoRetry(t)).toBe(true);
+    expect(canAutoRetry(t + 1_000)).toBe(false);
+    expect(claimAutoRetry(t + 1_000)).toBe(false);
+    expect(claimAutoRetry(t + 60_000)).toBe(true);
+  });
+
+  it("never retries on its own without session storage", () => {
+    vi.stubGlobal("sessionStorage", {
+      getItem: () => {
+        throw new Error("blocked");
+      },
+      setItem: () => {
+        throw new Error("blocked");
+      },
+    });
+    expect(claimAutoRetry()).toBe(false);
   });
 });

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { PageHeader } from "@/components/app-shell/page-header";
 import { BarList, Panel, StatCard } from "@/components/analytics/charts";
 import { PricingTable } from "@/components/analytics/pricing-table";
-import { requireSession } from "@/lib/auth";
+import { requireTech } from "@/lib/auth";
 import { AI_FEATURE_LABELS, formatCount, formatInr, getAiUsageSummary, plural } from "@/lib/analytics";
 import { formatDate, nowMs } from "@/lib/dates";
 import { getExchangeRate, listModelPricing } from "@/server/data/ai";
@@ -19,7 +19,7 @@ function isRange(value: unknown): value is RangeKey {
 }
 
 export default async function AiUsagePage({ searchParams }: PageProps<"/admin/ai-usage">) {
-  const { ctx, actor } = await requireSession();
+  const { ctx, actor } = await requireTech();
   const params = await searchParams;
   const range: RangeKey = isRange(params.range) ? params.range : "30";
   const days = Number(range);
@@ -106,7 +106,7 @@ export default async function AiUsagePage({ searchParams }: PageProps<"/admin/ai
           {usage.by_day.length === 0 ? (
             <p className="py-2 text-sm text-muted-foreground">No AI usage in this period.</p>
           ) : (
-            <ul className="max-h-64 divide-y overflow-y-auto text-sm">
+            <ul className="max-h-64 divide-y overflow-y-auto overscroll-contain text-sm">
               {[...usage.by_day].reverse().map((day) => (
                 <li key={day.day} className="flex items-center justify-between py-1.5">
                   <span>{formatDate(day.day)}</span>

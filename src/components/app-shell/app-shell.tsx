@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
-import { LogOut, Menu, X } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { LogOut, Menu, ShieldCheck, X } from "lucide-react";
 
 import { BrandLockup, BrandMark } from "@/components/brand/brand";
 
@@ -10,21 +11,28 @@ import type { Profile } from "@/lib/database.types";
 import { cn } from "@/lib/utils";
 import type { AppNotification } from "@/lib/database.types";
 import { NotificationBell } from "./notification-bell";
+import { OfflineBanner } from "./offline-banner";
+import { QuickLeadButton } from "./quick-lead";
+import { PushBanner } from "./push-notifications";
+import { ACCESS_LABEL, accessOf } from "@/lib/navigation";
+
 import { SidebarNav } from "./sidebar-nav";
 
-type ShellUser = Pick<Profile, "full_name" | "email" | "role">;
+type ShellUser = Pick<Profile, "full_name" | "email" | "role" | "is_tech">;
 
 
-type NotificationItem = Pick<AppNotification, "id" | "title" | "body" | "lead_id" | "created_at" | "read_at">;
+type NotificationItem = Pick<AppNotification, "id" | "kind" | "title" | "body" | "lead_id" | "task_id" | "created_at" | "read_at">;
 
 function UserPanel({
   user,
   notifications,
   unreadNotifications,
+  pushPublicKey,
 }: {
   user: ShellUser;
   notifications: NotificationItem[];
   unreadNotifications: number;
+  pushPublicKey: string | null;
 }) {
   const initials = user.full_name
     .split(/\s+/)
@@ -34,29 +42,45 @@ function UserPanel({
     .toUpperCase();
 
   return (
-    <div className="m-3 flex items-center gap-3 rounded-xl border border-sidebar-border bg-white/[0.04] p-3">
-      <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-gold-300 text-xs font-medium text-gold-900">
-        {initials}
+    <div className="relative m-3 rounded-xl border border-sidebar-border bg-white/[0.04] p-3">
+      {/* The name has its own row so the buttons never squeeze it to an initial. */}
+      <div className="flex items-center gap-3">
+        <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-gold-300 text-xs font-medium text-gold-900">
+          {initials}
+        </div>
+        <div className="min-w-0 flex-1 leading-tight">
+          <p className="truncate text-sm font-medium text-sidebar-foreground" title={user.email}>
+            {user.full_name}
+          </p>
+          <p className="mt-0.5 text-xs text-sidebar-foreground/60">{ACCESS_LABEL[accessOf(user)]}</p>
+        </div>
       </div>
-      <div className="min-w-0 flex-1 leading-tight">
-        <p className="truncate text-sm font-medium text-sidebar-foreground" title={user.email}>
-          {user.full_name}
-        </p>
-        <p className="mt-0.5 text-xs text-sidebar-foreground/60">{user.role === "ADMIN" ? "Admin" : "Agent"}</p>
-      </div>
-      <NotificationBell notifications={notifications} unread={unreadNotifications} />
-      <form action="/auth/signout" method="post">
+      <div className="mt-2 flex items-center justify-between border-t border-sidebar-border pt-2">
+        <NotificationBell notifications={notifications} unread={unreadNotifications} pushPublicKey={pushPublicKey} />
         <Button
-          type="submit"
+          asChild
           variant="ghost"
           size="icon"
-          title="Sign out"
-          aria-label="Sign out"
+          title="Two-step sign-in"
           className="text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
         >
-          <LogOut />
+          <Link href="/two-factor" aria-label="Two-step sign-in">
+            <ShieldCheck />
+          </Link>
         </Button>
-      </form>
+        <form action="/auth/signout" method="post">
+          <Button
+            type="submit"
+            variant="ghost"
+            size="icon"
+            title="Sign out"
+            aria-label="Sign out"
+            className="text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+          >
+            <LogOut />
+          </Button>
+        </form>
+      </div>
     </div>
   );
 }
@@ -68,24 +92,32 @@ function SidebarContents({
   badges,
   notifications,
   unreadNotifications,
+  pushPublicKey,
   onNavigate,
 }: {
   user: ShellUser;
   badges?: NavBadges;
   notifications: NotificationItem[];
   unreadNotifications: number;
+  pushPublicKey: string | null;
   onNavigate?: () => void;
 }) {
   return (
-    <div className="relative flex h-full flex-col overflow-hidden bg-sidebar">
+    <div className="relative flex h-full flex-col bg-sidebar">
       <div className="relative flex h-16 shrink-0 items-center px-5">
         <BrandLockup />
       </div>
-      <div className="relative flex-1 overflow-y-auto">
-        <SidebarNav role={user.role} badges={badges} onNavigate={onNavigate} />
+      {/* overscroll-contain: reaching the end of the menu must not start scrolling the page behind it. */}
+      <div data-sidebar-scroll className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <SidebarNav access={accessOf(user)} badges={badges} onNavigate={onNavigate} />
       </div>
       <div className="relative">
-        <UserPanel user={user} notifications={notifications} unreadNotifications={unreadNotifications} />
+        <UserPanel
+          user={user}
+          notifications={notifications}
+          unreadNotifications={unreadNotifications}
+          pushPublicKey={pushPublicKey}
+        />
       </div>
     </div>
   );
@@ -96,6 +128,7 @@ export function AppShell({
   badges,
   notifications = [],
   unreadNotifications = 0,
+  pushPublicKey = null,
   children,
 }: {
   user: ShellUser;
@@ -104,12 +137,26 @@ export function AppShell({
   /** Renewal reminders for the bell, newest first. */
   notifications?: NotificationItem[];
   unreadNotifications?: number;
+  /** The server's VAPID public key for browser push; null while push is not set up. */
+  pushPublicKey?: string | null;
   children: React.ReactNode;
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
 
+  // While the phone menu is open, the page behind it stays still.
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const root = document.documentElement;
+    const previous = root.style.overflow;
+    root.style.overflow = "hidden";
+    return () => {
+      root.style.overflow = previous;
+    };
+  }, [mobileOpen]);
+
   return (
     <div className="min-h-svh">
+      <OfflineBanner />
       {/* Desktop sidebar */}
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 lg:block">
         <SidebarContents
@@ -117,6 +164,7 @@ export function AppShell({
           badges={badges}
           notifications={notifications}
           unreadNotifications={unreadNotifications}
+          pushPublicKey={pushPublicKey}
         />
       </aside>
 
@@ -140,13 +188,14 @@ export function AppShell({
         aria-modal="true"
         aria-label="Navigation"
       >
-        <div className="absolute inset-0 animate-in bg-black/50 fade-in" onClick={() => setMobileOpen(false)} />
+        <div className="absolute inset-0 animate-in touch-none bg-black/50 fade-in" onClick={() => setMobileOpen(false)} />
         <div className="absolute inset-y-0 left-0 w-72 max-w-[85vw] animate-in duration-300 slide-in-from-left">
           <SidebarContents
             user={user}
             badges={badges}
             notifications={notifications}
             unreadNotifications={unreadNotifications}
+            pushPublicKey={pushPublicKey}
             onNavigate={() => setMobileOpen(false)}
           />
           <Button
@@ -162,8 +211,13 @@ export function AppShell({
       </div>
 
       <main className="min-h-svh lg:pl-64">
-        <div className="mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-8">{children}</div>
+        {/* Bottom padding keeps the floating "+" clear of the last row of content. */}
+        <div className="mx-auto w-full max-w-[1600px] px-4 pt-6 pb-24 sm:px-6 lg:px-8">
+          <PushBanner publicKey={pushPublicKey} />
+          {children}
+        </div>
       </main>
+      <QuickLeadButton />
     </div>
   );
 }

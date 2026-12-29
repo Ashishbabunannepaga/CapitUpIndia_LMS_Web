@@ -1,0 +1,21 @@
+{
+  "insured_name": "Northstar Foods Private Limited",
+  "business_type": "Corporate",
+  "insurer": "Example General Insurance Co. Ltd.",
+  "policy_number": "FIRE-0091",
+  "policy_product": "Fire or Property",
+  "cover_type": "",
+  "plan_name": "Standard Fire and Special Perils",
+  "policy_start_date": "2027-01-15",
+  "policy_end_date": "2026-01-14",
+  "premium": "-500",
+  "sum_insured": "12,00,00,000",
+  "lives_covered": "0",
+  "intermediary": "CAPITUP INDIA",
+  "contact_name": "Accounts Dept",
+  "contact_designation": "",
+  "contact_phone": "9999999999",
+  "contact_email": "test@example.com",
+  "address": "Unit 7, Sample Industrial Area, Pune",
+  "other_details": ""
+}

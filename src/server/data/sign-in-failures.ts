@@ -2,15 +2,17 @@ import "server-only";
 
 import { and, count, desc, eq, gte, lt } from "drizzle-orm";
 
-import { notifications, profiles, signInFailures } from "../db/schema";
+import { signInFailures } from "../db/schema";
 import { assertAdmin, type Actor } from "./actor";
 import type { DataContext } from "./context";
+import { sendAdminAlert } from "./admin-alerts";
 
 // Failed sign-ins: a record for admins and an alert when someone keeps
 // guessing. Every failure is also written to the Worker log (Workers Logs in
 // the Cloudflare dashboard) as one JSON line with event "sign_in_failed".
 //
-// Alerts go to every active admin's in-app bell, once per burst:
+// Alerts go to every active admin's in-app bell (or whoever Admin > Alert
+// recipients picks), once per burst:
 //   * an email reaches ALERT_PER_EMAIL failures within WINDOW_MINUTES
 //     (someone guessing one person's password), or
 //   * one IP reaches ALERT_PER_IP failures within WINDOW_MINUTES
@@ -95,15 +97,8 @@ export async function recordSignInFailure(ctx: DataContext, info: FailureInfo, a
 }
 
 async function alertAdmins(ctx: DataContext, alerts: { title: string; body: string }[]): Promise<void> {
-  const admins = await ctx.db
-    .select({ id: profiles.id })
-    .from(profiles)
-    .where(and(eq(profiles.role, "ADMIN"), eq(profiles.is_active, true)));
-  const rows = admins.flatMap(({ id }) =>
-    alerts.map((a) => ({ user_id: id, kind: "other" as const, title: a.title.slice(0, 300), body: a.body.slice(0, 2000) })),
-  );
-  // D1 caps bound parameters per statement, so insert a few rows at a time.
-  for (let i = 0; i < rows.length; i += 10) await ctx.db.insert(notifications).values(rows.slice(i, i + 10));
+  // Every active admin's bell unless Admin > Alert recipients says otherwise.
+  for (const alert of alerts) await sendAdminAlert(ctx, "sign_in_failures", alert);
 }
 
 export type SignInFailureRow = typeof signInFailures.$inferSelect;

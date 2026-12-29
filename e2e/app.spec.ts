@@ -1,8 +1,24 @@
 import { expect, type Page, test } from "@playwright/test";
 
-import { createLead } from "@/server/data/leads";
+import { createOTP } from "@better-auth/utils/otp";
 
-import { actor, clientAddress, execute, openLocalDb, PASSWORD, queryFirst, retrying, USERS, type LocalDb, type UserKey } from "./fixtures";
+import { createLead } from "@/server/data/leads";
+import { createUser } from "@/server/data/users";
+
+import {
+  actor,
+  clientAddress,
+  execute,
+  openLocalDb,
+  passTwoFactor,
+  PASSWORD,
+  queryFirst,
+  retrying,
+  totpSecretFromUri,
+  USERS,
+  type LocalDb,
+  type UserKey,
+} from "./fixtures";
 
 // The real app in a real browser: sign-in, creating a lead, the duplicate
 // warning, notes, status changes and what each role can open.
@@ -15,6 +31,7 @@ async function signIn(page: Page, user: UserKey, password = PASSWORD) {
   await page.getByLabel("Work email").fill(USERS[user].email);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
+  if (password === PASSWORD) await passTwoFactor(page);
   if (password === PASSWORD) await expect(page).not.toHaveURL(/\/login/);
 }
 
@@ -65,8 +82,9 @@ test("an agent creates a lead, writes a note and moves its status", async ({ pag
   await signIn(page, "amit");
   await expect(page).toHaveURL(/\/my-day/);
 
-  await page.goto("/leads/new");
+  await page.goto("/leads/new?mode=manual");
   await page.getByLabel("Client or company name").fill("UI Kaveri Textiles");
+  await page.locator("#lead_source").selectOption("Referral");
   await page.locator("#poc_name").fill("Priya");
   await page.locator("#poc_contact_number").fill("98450 12345");
   await page.locator("#poc_email_id").fill("Priya@Kaveri.IN");
@@ -82,15 +100,16 @@ test("an agent creates a lead, writes a note and moves its status", async ({ pag
   await expect(page.getByText("Met Priya, quote by Friday")).toBeVisible();
   await expect(page.getByText(USERS.amit.name).first()).toBeVisible();
 
-  await page.getByLabel("Lead status").first().selectOption("Quoted");
+  await page.getByLabel("Lead status").first().click();
+  await page.getByRole("option", { name: "Quoted" }).click();
   // Check through the app, not by polling the database file the Worker is writing to.
   await expect
     .poll(async () => {
       await page.reload();
-      return page.getByLabel("Lead status").first().inputValue();
+      return page.getByLabel("Lead status").first().textContent();
     })
-    .toBe("Quoted");
-  expect((await leadRow("UI Kaveri Textiles"))?.status).toBe("Quoted");
+    .toContain("Quoted");
+  expect((await leadRow("UI Kaveri Textiles"))?.pipeline_status).toBe("Quoted");
 
   const lead = await leadRow("UI Kaveri Textiles");
   const milestones = await queryFirst<{ n: number }>(
@@ -98,7 +117,8 @@ test("an agent creates a lead, writes a note and moves its status", async ({ pag
     "select count(*) as n from events where is_system_generated = 1 and lead_id = ?",
     lead!.id,
   );
-  expect(milestones?.n).toBe(10);
+  // The due date and its five reminders (T-30 Days to the expiry-eve one).
+  expect(milestones?.n).toBe(6);
 });
 
 test("a failed save shows a message instead of crashing the page", async ({ page }) => {
@@ -129,18 +149,26 @@ test("a failed save shows a message instead of crashing the page", async ({ page
 
 test("the form explains invalid input instead of saving it", async ({ page }) => {
   await signIn(page, "amit");
-  await page.goto("/leads/new");
+  await page.goto("/leads/new?mode=manual");
   await page.getByLabel("Client or company name").fill("UI Bad Input Co");
-  await page.locator("#poc_contact_number").fill("call me maybe");
+  await page.locator("#lead_source").selectOption("Referral");
+  // The phone field only takes digits and stops at 10; a short number can't be submitted.
+  const phone = page.locator("#poc_contact_number");
+  await phone.fill("call me 98450 1234567");
+  await expect(phone).toHaveValue("9845012345");
+  await phone.fill("98450 12");
+  await expect(phone).toHaveValue("9845012");
   await page.getByRole("button", { name: "Save lead" }).click();
-  await expect(page.getByText("Use digits, spaces, + or - only.")).toBeVisible();
+  expect(await phone.evaluate((el: HTMLInputElement) => el.validity.valid)).toBe(false);
+  await expect(page).toHaveURL(/\/leads\/new/);
   expect(await leadRow("UI Bad Input Co")).toBeNull();
 });
 
 test("creating a company another agent owns shows who has it", async ({ page }) => {
   await signIn(page, "amit");
-  await page.goto("/leads/new");
+  await page.goto("/leads/new?mode=manual");
   await page.getByLabel("Client or company name").fill("UI Renee Systems Pvt Ltd");
+  await page.locator("#lead_source").selectOption("Referral");
   await expect(page.getByText("Handled by Neha E2E")).toBeVisible();
   await expect(page.getByText("Ask your admin before contacting them")).toBeVisible();
 
@@ -160,9 +188,13 @@ test("creating a company another agent owns shows who has it", async ({ page }) 
 test("an agent cannot open another agent's lead or the admin pages", async ({ page }) => {
   await signIn(page, "amit");
   await expect(page).toHaveURL(/\/my-day/);
+  // The lead page streams (instant loading screen), so the status may be 200;
+  // what matters is that the not-found page shows and nothing of the lead.
   const response = await page.goto(`/leads/${nehaLead}`);
-  expect(response?.status()).toBe(404);
+  expect([200, 404]).toContain(response?.status());
+  await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
   await expect(page.getByText("Rajesh")).toHaveCount(0);
+  await expect(page.getByText("UI Renee Systems")).toHaveCount(0);
 
   await page.goto("/leads");
   await expect(page.getByText("UI Kaveri Textiles").first()).toBeVisible();
@@ -170,6 +202,24 @@ test("an agent cannot open another agent's lead or the admin pages", async ({ pa
 
   await page.goto("/admin/team");
   await expect(page).not.toHaveURL(/\/admin\/team/);
+  await page.goto("/admin/health");
+  await expect(page).not.toHaveURL(/\/admin\/health/);
+});
+
+test("the health check is public and the admin sees System health", async ({ page, request }) => {
+  const health = await request.get("/api/health");
+  expect(health.status()).toBe(200);
+  expect(health.headers()["cache-control"]).toContain("no-store");
+  expect(await health.json()).toMatchObject({ status: "ok", db: "ok" });
+  // Answered by worker.ts before Next.js, with the time split for the monitor.
+  expect(health.headers()["server-timing"]).toMatch(/db;dur=\d+.*app;dur=\d+/);
+
+  await signIn(page, "admin");
+  await page.goto("/admin/health");
+  await expect(page.getByRole("heading", { name: "System health" })).toBeVisible();
+  await expect(page.getByText("Uptime, 24 hours")).toBeVisible();
+  await page.getByRole("button", { name: "Send test alert" }).click();
+  await expect(page.getByText("No alert channel is set up yet", { exact: false })).toBeVisible();
 });
 
 test("the admin sees every agent's leads", async ({ page }) => {
@@ -235,13 +285,54 @@ test("the admin adds a person who can then sign in, and disabling them shuts the
   await expect(ravi).toHaveURL(/\/my-day/);
 
   const row = page.getByRole("row").filter({ hasText: "ravi@e2e.test" });
-  await row.getByRole("button", { name: "Disable" }).click();
+  // Disable is press-and-hold (hold to confirm).
+  await row.getByRole("button", { name: "Disable" }).click({ delay: 1300 });
   await expect(row.getByText("Disabled")).toBeVisible();
 
   // Their open session ends on the next request.
   await ravi.goto("/leads");
   await expect(ravi).toHaveURL(/\/login/);
   await ravi.close();
+});
+
+test("a new admin must set up two-step sign-in, and then each sign-in asks for a code", async ({ page }) => {
+  const admin = await actor(db, "admin");
+  await execute(db, "delete from user where email = 'zara@e2e.test'");
+  await createUser(db.ctx, admin, { email: "zara@e2e.test", fullName: "Zara E2E", password: PASSWORD, role: "ADMIN" });
+  await execute(db, "update profiles set must_change_password = 0 where email = 'zara@e2e.test'");
+
+  const login = async () => {
+    await page.setExtraHTTPHeaders({ "cf-connecting-ip": clientAddress() });
+    await page.goto("/login");
+    await page.getByLabel("Work email").fill("zara@e2e.test");
+    await page.getByLabel("Password").fill(PASSWORD);
+    await page.getByRole("button", { name: "Sign in" }).click();
+  };
+  await login();
+  // Nothing else opens until it is set up.
+  await expect(page).toHaveURL(/\/two-factor/);
+  await page.goto("/leads");
+  await expect(page).toHaveURL(/\/two-factor/);
+  expect((await page.request.get("/api/changes")).status()).toBe(401);
+
+  await page.getByLabel("Your password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByRole("img", { name: "QR code for your authenticator app" })).toBeVisible();
+  const link = await page.getByRole("link", { name: "open it in the app" }).getAttribute("href");
+  const secret = totpSecretFromUri(link!);
+  await page.getByLabel("6-digit code").fill(await createOTP(secret).totp());
+  await page.getByRole("button", { name: "Turn on two-step sign-in" }).click();
+  await expect(page).toHaveURL(/\/my-day/);
+
+  await page.context().clearCookies();
+  await login();
+  await expect(page).toHaveURL(/\/login\/two-factor/);
+  await page.getByLabel("6-digit code").fill("000000");
+  await page.getByRole("button", { name: "Verify" }).click();
+  await expect(page.getByText("That code is wrong")).toBeVisible();
+  await page.getByLabel("6-digit code").fill(await createOTP(secret).totp());
+  await page.getByRole("button", { name: "Verify" }).click();
+  await expect(page).toHaveURL(/\/my-day/);
 });
 
 test("an admin cannot demote or disable themselves from the team page", async ({ page }) => {
@@ -281,7 +372,7 @@ test("the security policy blocks nothing the app itself needs", async ({ page })
     if (/Content Security Policy|Refused to/i.test(message.text())) violations.push(message.text());
   });
   await signIn(page, "admin");
-  for (const path of ["/my-day", "/leads", "/leads?view=kanban", "/intake", "/calendar", "/admin/team", "/admin/analytics"]) {
+  for (const path of ["/my-day", "/leads", "/leads?view=kanban", "/leads/new", "/calendar", "/admin/team", "/admin/analytics"]) {
     await page.goto(path);
     await page.waitForLoadState("networkidle");
   }
