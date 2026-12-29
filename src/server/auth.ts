@@ -20,10 +20,18 @@ import { hashPassword, verifyPassword } from "./password";
 export type AuthEnv = Pick<CloudflareEnv, "BETTER_AUTH_SECRET" | "BETTER_AUTH_URL">;
 
 // Building a Better Auth instance (its endpoints, schema and plugins) costs
-// a few milliseconds of CPU, a real share of the Free plan's 10 ms per
-// request. The D1 binding object stays the same for an isolate's lifetime, so
-// one instance per binding and config is reused across requests.
-const instances = new WeakMap<D1Database, Map<string, ReturnType<typeof buildAuth>>>();
+// a few milliseconds of CPU, so one instance per D1 binding and config is
+// reused across the isolate's requests.
+//
+// But an instance carries a startup promise (`$context`) that every API call,
+// getSession included, awaits. On Workers a promise belongs to the request
+// that created it: if that request ends (a closed tab, an aborted prefetch)
+// before the promise settles, it never settles, and every later request that
+// awaits it fails with "This promise was created by a request that has since
+// ended". So an instance is shared only once its startup has finished; until
+// then each request builds its own, and the newest one is kept for next time.
+type CachedAuth = { auth: ReturnType<typeof buildAuth>; ready: boolean };
+const instances = new WeakMap<D1Database, Map<string, CachedAuth>>();
 
 export function createAuth(d1: D1Database, env: AuthEnv) {
   const key = `${env.BETTER_AUTH_SECRET ?? ""}\n${env.BETTER_AUTH_URL ?? ""}`;
@@ -32,12 +40,20 @@ export function createAuth(d1: D1Database, env: AuthEnv) {
     byConfig = new Map();
     instances.set(d1, byConfig);
   }
-  let auth = byConfig.get(key);
-  if (!auth) {
-    auth = buildAuth(d1, env);
-    byConfig.set(key, auth);
-  }
-  return auth;
+  const cached = byConfig.get(key);
+  if (cached?.ready) return cached.auth;
+  const entry: CachedAuth = { auth: buildAuth(d1, env), ready: false };
+  byConfig.set(key, entry);
+  const configs = byConfig;
+  entry.auth.$context.then(
+    () => {
+      entry.ready = true;
+    },
+    () => {
+      if (configs.get(key) === entry) configs.delete(key);
+    },
+  );
+  return entry.auth;
 }
 
 function buildAuth(d1: D1Database, env: AuthEnv) {
