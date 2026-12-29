@@ -58,8 +58,10 @@ async function resolveFromSessionRow(ctx: DataContext, headers: Headers): Promis
   return row.profile.is_active ? { status: "ok", actor: row.profile } : { status: "inactive" };
 }
 
-// One HMAC key per secret for the isolate; importing it on every request costs CPU.
-const keys = new Map<string, Promise<CryptoKey>>();
+// One HMAC key per secret for the isolate; importing it on every request costs
+// CPU. Only the imported key is kept, never the pending import: on Workers a
+// promise started by one request can't settle in another (see src/server/auth.ts).
+const keys = new Map<string, CryptoKey>();
 
 /** The value of a cookie signed the way Better Auth signs it (`value.base64(HMAC-SHA256)`), or null. */
 async function verifySignedValue(signed: string, secret: string): Promise<string | null> {
@@ -70,7 +72,7 @@ async function verifySignedValue(signed: string, secret: string): Promise<string
   if (signature.length !== 44 || !signature.endsWith("=")) return null;
   let key = keys.get(secret);
   if (!key) {
-    key = crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, [
+    key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, [
       "sign",
       "verify",
     ]);
@@ -78,7 +80,7 @@ async function verifySignedValue(signed: string, secret: string): Promise<string
   }
   try {
     const bytes = Uint8Array.from(atob(signature), (c) => c.charCodeAt(0));
-    return (await crypto.subtle.verify("HMAC", await key, bytes, new TextEncoder().encode(value))) ? value : null;
+    return (await crypto.subtle.verify("HMAC", key, bytes, new TextEncoder().encode(value))) ? value : null;
   } catch {
     return null;
   }
